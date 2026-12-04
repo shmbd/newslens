@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "newslens-bd-api",
+  "main": "src/main.py",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["python_workers"],
+  "vars": {
+    "USE_AI_SUMMARIES": "false",
+    "AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
+    "MAX_ARTICLES_PER_SOURCE": "8"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "newslens-bd-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

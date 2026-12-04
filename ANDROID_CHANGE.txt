@@ -1,0 +1,12 @@
+After Cloudflare deploys the backend, edit Android app/build.gradle.kts:
+
+buildConfigField(
+    "String",
+    "API_BASE_URL",
+    "\"https://newslens-bd-api.YOUR-SUBDOMAIN.workers.dev\""
+)
+
+Then change AndroidManifest.xml application attribute to:
+android:usesCleartextTraffic="false"
+
+Rebuild the APK. The app will no longer need the laptop/FastAPI server.

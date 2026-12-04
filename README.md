@@ -1,0 +1,175 @@
+# NewsLens BD — Cloudflare Backend
+
+Cloudflare-native backend for the NewsLens BD Android news app.
+
+## Architecture
+
+```text
+GitHub -> Cloudflare Workers Builds -> Python Worker + FastAPI
+                                      |-> D1 (articles)
+                                      |-> Cron Trigger (refresh every 15 min)
+                                      |-> Workers AI (optional summaries)
+
+Android APK -> https://newslens-bd-api.<subdomain>.workers.dev/api/events
+```
+
+## What changed from the laptop/FastAPI version
+
+- No Uvicorn server is required in production.
+- SQLite was replaced by Cloudflare D1.
+- External page fetching uses the Cloudflare Workers runtime.
+- A Cron Trigger refreshes news every 15 minutes, so Android users only read prepared results.
+- Workers AI is optional. The default is a local extractive multi-source summary.
+- The public API remains compatible with the Android client: `/api/events` and `/api/sources`.
+
+## 1. Create the GitHub repository
+
+Create a new repository, for example `newslens-bd-api`, and upload/push this folder as the repository root.
+
+## 2. Create the D1 database
+
+Install Node.js if needed, then from this repository run:
+
+```bash
+npm install
+npx wrangler login
+npx wrangler d1 create newslens-bd-db
+```
+
+Cloudflare prints a `database_id`. Open `wrangler.jsonc` and replace:
+
+```text
+REPLACE_WITH_YOUR_D1_DATABASE_ID
+```
+
+with that real ID.
+
+Commit and push the change.
+
+## 3. Apply the D1 migration
+
+```bash
+npx wrangler d1 migrations apply newslens-bd-db --remote
+```
+
+This creates the `articles` and `refresh_runs` tables.
+
+## 4. Add a refresh secret
+
+Generate a long random token and store it as a Worker secret:
+
+```bash
+npx wrangler secret put REFRESH_TOKEN
+```
+
+The Cron Trigger does not need this token. It only protects manual `POST /api/refresh` requests.
+
+## 5. Connect GitHub to Cloudflare
+
+Cloudflare Dashboard -> **Workers & Pages** -> **Create application** -> **GitHub** -> choose your repository.
+
+Use these build settings:
+
+```text
+Production branch: main
+Root directory: /
+Build command: pip install uv
+Deploy command: uv run pywrangler deploy
+```
+
+The Worker name in Cloudflare must match the Wrangler name:
+
+```text
+newslens-bd-api
+```
+
+After deployment Cloudflare gives you a URL similar to:
+
+```text
+https://newslens-bd-api.YOUR-SUBDOMAIN.workers.dev
+```
+
+## 6. Test the API
+
+Open:
+
+```text
+https://YOUR-WORKER/api/health
+https://YOUR-WORKER/api/sources
+https://YOUR-WORKER/api/events
+```
+
+Initially `/api/events` may be empty. Either wait for the Cron Trigger or manually refresh:
+
+```bash
+curl -X POST "https://YOUR-WORKER/api/refresh" \
+  -H "x-refresh-token: YOUR_REFRESH_TOKEN"
+```
+
+Then open `/api/events` again.
+
+## 7. Point the Android app at Cloudflare
+
+In the Android project's `app/build.gradle.kts`, change `API_BASE_URL` to your Worker URL:
+
+```kotlin
+buildConfigField(
+    "String",
+    "API_BASE_URL",
+    "\"https://newslens-bd-api.YOUR-SUBDOMAIN.workers.dev\""
+)
+```
+
+Because this is HTTPS, set this in `AndroidManifest.xml` for production:
+
+```xml
+android:usesCleartextTraffic="false"
+```
+
+Rebuild and reinstall the APK. Your laptop no longer needs to run FastAPI.
+
+## Optional: enable Workers AI summaries
+
+`wrangler.jsonc` already includes an AI binding. The default is:
+
+```json
+"USE_AI_SUMMARIES": "false"
+```
+
+After the core pipeline works, change it to:
+
+```json
+"USE_AI_SUMMARIES": "true"
+```
+
+The code will attempt a Workers AI summary and fall back to extractive summarization if inference fails.
+
+## Source/crawling notes
+
+This starter checks `robots.txt` before fetching article pages and does not contain paywall, login, CAPTCHA, or access-control bypass logic. Before production, review each publisher's terms and licensing conditions and add source-specific parsers where necessary.
+
+The current title clustering is intentionally lightweight. Bengali-English reports about the same event may not cluster together reliably yet; production should add multilingual embeddings or entity/time/location-based event matching.
+
+## Useful endpoints
+
+- `GET /` — service information
+- `GET /api/health` — D1 health/article count
+- `GET /api/sources` — configured publishers
+- `GET /api/events?limit=30` — Android event feed
+- `POST /api/refresh` — manual refresh (protected when `REFRESH_TOKEN` exists)
+
+## Local development
+
+Cloudflare's current Python Worker package workflow uses Pywrangler:
+
+```bash
+pip install uv
+uv run pywrangler dev --test-scheduled
+```
+
+Apply migrations locally first if you want D1 data in local development:
+
+```bash
+npm install
+npx wrangler d1 migrations apply newslens-bd-db --local
+```

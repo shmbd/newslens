@@ -1,0 +1,15 @@
+[project]
+name = "newslens-bd-cloudflare"
+version = "0.2.0"
+description = "NewsLens BD FastAPI backend for Cloudflare Python Workers"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "beautifulsoup4>=4.12",
+]
+
+[dependency-groups]
+dev = [
+  "workers-py",
+  "workers-runtime-sdk",
+]

@@ -1,0 +1,14 @@
+{
+  "name": "newslens-bd-cloudflare",
+  "private": true,
+  "version": "0.2.0",
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "scripts": {
+    "d1:create": "wrangler d1 create newslens-bd-db",
+    "d1:migrate:local": "wrangler d1 migrations apply newslens-bd-db --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply newslens-bd-db --remote",
+    "tail": "wrangler tail"
+  }
+}
