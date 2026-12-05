@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "newslens-bd-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "50f2fb03-729d-4946-a9a8-07d4f80a9643",
       "migrations_dir": "migrations"
     }
   ],
