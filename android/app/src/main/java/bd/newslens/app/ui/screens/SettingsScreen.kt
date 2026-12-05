@@ -266,7 +266,11 @@ fun SettingsScreen(
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "${uiState.health.articleCount} articles stored across ${uiState.health.activeSources} active sources",
+                                        text = if (uiState.health.configuredSources > 0) {
+                                            "${uiState.health.articleCount} articles · ${uiState.health.activeSources} indexed / ${uiState.health.configuredSources} enabled sources"
+                                        } else {
+                                            "${uiState.health.articleCount} articles stored across ${uiState.health.activeSources} active sources"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     val lastRun = uiState.health.lastRefresh

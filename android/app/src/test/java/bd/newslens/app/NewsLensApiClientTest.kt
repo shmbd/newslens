@@ -1,5 +1,7 @@
 package bd.newslens.app
 
+import bd.newslens.app.data.model.CreateSourcePayload
+import bd.newslens.app.data.model.UpdateSourcePayload
 import bd.newslens.app.data.network.ApiException
 import bd.newslens.app.data.network.NewsLensApiClient
 import kotlinx.coroutines.test.runTest
@@ -7,6 +9,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -108,17 +111,18 @@ class NewsLensApiClientTest {
                     """
                     {
                       "status": "ok",
-                      "version": "0.2.0",
+                      "version": "0.3.0",
                       "database": "ok",
                       "article_count": 42,
                       "active_sources": 8,
+                      "configured_sources": 55,
                       "last_refresh": {
                         "id": 3,
                         "trigger_type": "cron",
                         "started_at": "2026-12-04T22:45:00Z",
                         "finished_at": "2026-12-04T22:45:12Z",
                         "status": "ok",
-                        "sources_checked": 10,
+                        "sources_checked": 18,
                         "articles_fetched": 42,
                         "articles_upserted": 42
                       }
@@ -130,6 +134,7 @@ class NewsLensApiClientTest {
         val health = client.fetchHealth(baseUrl)
         assertEquals("ok", health.status)
         assertEquals(42, health.articleCount)
+        assertEquals(55, health.configuredSources)
         assertEquals("cron", health.lastRefresh?.triggerType)
         server.takeRequest()
 
@@ -141,19 +146,111 @@ class NewsLensApiClientTest {
                     {
                       "status": "ok",
                       "trigger": "manual",
-                      "sources_checked": 10,
-                      "articles_fetched": 18,
-                      "articles_upserted": 18,
+                      "sources_checked": 1,
+                      "articles_fetched": 6,
+                      "articles_upserted": 6,
                       "errors": []
                     }
                     """.trimIndent()
                 )
         )
 
-        val refresh = client.triggerRefresh(baseUrl, refreshToken = "secret-xyz")
-        assertEquals(18, refresh.articlesUpserted)
+        val refresh = client.triggerRefresh(baseUrl, refreshToken = "secret-xyz", sourceId = "daily_star")
+        assertEquals(6, refresh.articlesUpserted)
         val refreshReq = server.takeRequest()
         assertEquals("POST", refreshReq.method)
+        assertEquals("/api/refresh?source_id=daily_star", refreshReq.path)
         assertEquals("secret-xyz", refreshReq.getHeader("x-refresh-token"))
+    }
+
+    @Test
+    fun supportsDynamicSourceCrudEndpoints() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .setBody(
+                    """
+                    {
+                      "status": "created",
+                      "source": {
+                        "id": "rajshahi_daily",
+                        "name": "Rajshahi Daily",
+                        "native_name": "রাজশাহী ডেইলি",
+                        "language": "bn",
+                        "category": "Regional",
+                        "homepage_url": "https://rajshahidaily.example.com",
+                        "feed_url": "https://rajshahidaily.example.com/feed",
+                        "enabled": true,
+                        "is_custom": true
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val created = client.createSource(
+            baseUrl = baseUrl,
+            refreshToken = "tok-1",
+            payload = CreateSourcePayload(
+                name = "Rajshahi Daily",
+                nativeName = "রাজশাহী ডেইলি",
+                language = "bn",
+                category = "Regional",
+                homepageUrl = "https://rajshahidaily.example.com",
+            ),
+        )
+        assertEquals("rajshahi_daily", created.source.id)
+        assertTrue(created.source.isCustom)
+        val postReq = server.takeRequest()
+        assertEquals("POST", postReq.method)
+        assertEquals("/api/sources", postReq.path)
+        assertEquals("tok-1", postReq.getHeader("x-refresh-token"))
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "status": "updated",
+                      "source": {
+                        "id": "rajshahi_daily",
+                        "name": "Rajshahi Daily",
+                        "language": "bn",
+                        "category": "Regional",
+                        "homepage_url": "https://rajshahidaily.example.com",
+                        "feed_url": "https://rajshahidaily.example.com/feed",
+                        "enabled": false,
+                        "is_custom": true
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val updated = client.updateSource(
+            baseUrl = baseUrl,
+            refreshToken = "tok-1",
+            sourceId = "rajshahi_daily",
+            payload = UpdateSourcePayload(enabled = false),
+        )
+        assertFalse(updated.source.enabled)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/api/sources/rajshahi_daily", patchReq.path)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"status":"deleted","id":"rajshahi_daily"}""")
+        )
+
+        val deleted = client.deleteSource(baseUrl = baseUrl, refreshToken = "tok-1", sourceId = "rajshahi_daily")
+        assertEquals("deleted", deleted.status)
+        val deleteReq = server.takeRequest()
+        assertEquals("DELETE", deleteReq.method)
+        assertEquals("/api/sources/rajshahi_daily", deleteReq.path)
     }
 }

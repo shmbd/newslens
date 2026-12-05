@@ -1,11 +1,16 @@
 package bd.newslens.app.data.network
 
+import bd.newslens.app.data.model.CreateSourcePayload
+import bd.newslens.app.data.model.DeleteSourceResponse
 import bd.newslens.app.data.model.EventsResponse
 import bd.newslens.app.data.model.HealthResponse
 import bd.newslens.app.data.model.RefreshResponse
+import bd.newslens.app.data.model.SourceMutationResponse
 import bd.newslens.app.data.model.SourcesResponse
+import bd.newslens.app.data.model.UpdateSourcePayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -29,7 +34,10 @@ class NewsLensApiClient(
         ignoreUnknownKeys = true
         coerceInputValues = true
         isLenient = true
+        encodeDefaults = true
     }
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     fun isPlaceholderBaseUrl(rawBaseUrl: String): Boolean {
         val trimmed = rawBaseUrl.trim()
@@ -84,15 +92,75 @@ class NewsLensApiClient(
         executeAndDecode(request, EventsResponse.serializer())
     }
 
-    suspend fun fetchSources(baseUrl: String): SourcesResponse = withContext(Dispatchers.IO) {
+    suspend fun fetchSources(
+        baseUrl: String,
+        includeDisabled: Boolean = true,
+    ): SourcesResponse = withContext(Dispatchers.IO) {
         val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val urlBuilder = "$cleanBase/api/sources".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException("Unable to construct /api/sources URL")
+        if (includeDisabled) {
+            urlBuilder.addQueryParameter("include_disabled", "true")
+        }
+
         val request = Request.Builder()
-            .url("$cleanBase/api/sources")
+            .url(urlBuilder.build())
             .header("Accept", "application/json")
             .get()
             .build()
 
         executeAndDecode(request, SourcesResponse.serializer())
+    }
+
+    suspend fun createSource(
+        baseUrl: String,
+        refreshToken: String?,
+        payload: CreateSourcePayload,
+    ): SourceMutationResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val body = json.encodeToString(payload).toRequestBody(jsonMediaType)
+        val builder = Request.Builder()
+            .url("$cleanBase/api/sources")
+            .header("Accept", "application/json")
+            .post(body)
+        if (!refreshToken.isNullOrBlank()) {
+            builder.header("x-refresh-token", refreshToken.trim())
+        }
+        executeAndDecode(builder.build(), SourceMutationResponse.serializer())
+    }
+
+    suspend fun updateSource(
+        baseUrl: String,
+        refreshToken: String?,
+        sourceId: String,
+        payload: UpdateSourcePayload,
+    ): SourceMutationResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val body = json.encodeToString(payload).toRequestBody(jsonMediaType)
+        val builder = Request.Builder()
+            .url("$cleanBase/api/sources/$sourceId")
+            .header("Accept", "application/json")
+            .patch(body)
+        if (!refreshToken.isNullOrBlank()) {
+            builder.header("x-refresh-token", refreshToken.trim())
+        }
+        executeAndDecode(builder.build(), SourceMutationResponse.serializer())
+    }
+
+    suspend fun deleteSource(
+        baseUrl: String,
+        refreshToken: String?,
+        sourceId: String,
+    ): DeleteSourceResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val builder = Request.Builder()
+            .url("$cleanBase/api/sources/$sourceId")
+            .header("Accept", "application/json")
+            .delete()
+        if (!refreshToken.isNullOrBlank()) {
+            builder.header("x-refresh-token", refreshToken.trim())
+        }
+        executeAndDecode(builder.build(), DeleteSourceResponse.serializer())
     }
 
     suspend fun fetchHealth(baseUrl: String): HealthResponse = withContext(Dispatchers.IO) {
@@ -109,12 +177,18 @@ class NewsLensApiClient(
     suspend fun triggerRefresh(
         baseUrl: String,
         refreshToken: String?,
+        sourceId: String? = null,
     ): RefreshResponse = withContext(Dispatchers.IO) {
         val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val urlBuilder = "$cleanBase/api/refresh".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException("Unable to construct /api/refresh URL")
+        if (!sourceId.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("source_id", sourceId)
+        }
         val builder = Request.Builder()
-            .url("$cleanBase/api/refresh")
+            .url(urlBuilder.build())
             .header("Accept", "application/json")
-            .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post("{}".toRequestBody(jsonMediaType))
 
         if (!refreshToken.isNullOrBlank()) {
             builder.header("x-refresh-token", refreshToken.trim())
@@ -136,11 +210,14 @@ class NewsLensApiClient(
         response.use { res ->
             val bodyStr = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
+                val detail = extractErrorDetail(bodyStr)
                 val hint = when (res.code) {
-                    401 -> "Unauthorized (check x-refresh-token in Backend Settings)"
-                    404 -> "Endpoint not found on Worker (${request.url.encodedPath})"
-                    503 -> "Backend database unavailable (check D1 migration & binding)"
-                    else -> "HTTP ${res.code}"
+                    401 -> "Unauthorized — enter your x-refresh-token in Backend Settings"
+                    404 -> detail ?: "Not found on Worker (${request.url.encodedPath})"
+                    409 -> detail ?: "Source already exists"
+                    422 -> detail ?: "Could not discover RSS feed — enter Feed URL explicitly"
+                    503 -> "Backend database unavailable (check D1 binding)"
+                    else -> detail ?: "HTTP ${res.code}"
                 }
                 throw ApiException(hint, statusCode = res.code)
             }
@@ -152,10 +229,16 @@ class NewsLensApiClient(
         }
     }
 
+    private fun extractErrorDetail(body: String): String? {
+        if (body.isBlank()) return null
+        val match = Regex("\"detail\"\\s*:\\s*\"([^\"]+)\"").find(body)
+        return match?.groupValues?.getOrNull(1)
+    }
+
     companion object {
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(12, TimeUnit.SECONDS)
             .build()
     }
