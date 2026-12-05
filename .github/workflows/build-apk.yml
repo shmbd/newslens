@@ -57,7 +57,7 @@ jobs:
       - name: Run Android unit tests and build APKs
         run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
 
-      - name: Rename APKs for download
+      - name: Prepare APK download files
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk newslens-bd-debug.apk
           cp app/build/outputs/apk/release/app-release-unsigned.apk newslens-bd-release-unsigned.apk
@@ -76,10 +76,20 @@ jobs:
           path: android/newslens-bd-release-unsigned.apk
           retention-days: 90
 
-      - name: Attach APKs to GitHub Release on tag push
+      - name: Publish GitHub Release with APK download links
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "NewsLens BD ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            ### Direct APK Downloads
+            - **`newslens-bd-debug.apk`** — Signed debug APK ready to install on Android 7.0+ (API 24+).
+            - **`newslens-bd-release-unsigned.apk`** — R8-minified release APK (sign with your release keystore before installing).
+
+            ### Setup after installing
+            1. Open the **Backend** tab to paste your deployed `https://newslens-bd-api.<subdomain>.workers.dev` URL (no rebuild required).
+            2. Or tap **Sample Preview** on the Headlines tab to explore the multi-source UI immediately.
           files: |
             android/newslens-bd-debug.apk
             android/newslens-bd-release-unsigned.apk
