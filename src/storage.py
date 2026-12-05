@@ -58,29 +58,11 @@ def _extract_rows(result: Any) -> list[dict[str, Any]]:
     return [dict(row) for row in rows if isinstance(row, dict)]
 
 
-async def _run_batch(db: Any, statements: list[Any], chunk_size: int = 25) -> None:
-    if not statements:
-        return
-    if hasattr(db, "batch"):
-        for idx in range(0, len(statements), chunk_size):
-            chunk: Any = statements[idx : idx + chunk_size]
-            try:
-                from pyodide.ffi import to_js  # type: ignore
-
-                chunk = to_js(chunk)
-            except ImportError:
-                pass
-            await db.batch(chunk)
-    else:
-        for stmt in statements:
-            await stmt.run()
-
-
 async def ensure_sources_table(db: Any) -> None:
     """Ensure the D1 `sources` table exists and contains the default Bangladeshi catalog.
 
-    Idempotent and zero-downtime: preserves all user edits, custom sources, and
-    deleted built-in tombstones.
+    Uses plain multi-row `prepare().bind().run()` calls (no `db.batch` / Pyodide proxy
+    lists) so seeding works reliably in Cloudflare Python Workers.
     """
     if db is None:
         return
@@ -101,27 +83,33 @@ async def ensure_sources_table(db: Any) -> None:
         return
 
     now_iso = utc_now_iso()
-    insert_sql = """
-        INSERT OR IGNORE INTO sources (
-            id, name, native_name, language, category,
-            homepage_url, feed_url, enabled, is_custom, deleted, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
-    """
-    statements = [
-        db.prepare(insert_sql).bind(
-            s.id,
-            s.name,
-            s.native_name,
-            s.language,
-            s.category,
-            s.homepage_url,
-            s.feed_url,
-            1 if s.enabled else 0,
-            now_iso,
-        )
-        for s in DEFAULT_SOURCES
-    ]
-    await _run_batch(db, statements, chunk_size=25)
+    # 9 bound params per row -> 10 rows per query = 90 params (safely under D1's 100-param limit)
+    chunk_size = 10
+    for idx in range(0, len(DEFAULT_SOURCES), chunk_size):
+        batch = DEFAULT_SOURCES[idx : idx + chunk_size]
+        placeholders = ", ".join("(?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)" for _ in batch)
+        sql = f"""
+            INSERT OR IGNORE INTO sources (
+                id, name, native_name, language, category,
+                homepage_url, feed_url, enabled, is_custom, deleted, created_at
+            ) VALUES {placeholders}
+        """
+        params: list[Any] = []
+        for s in batch:
+            params.extend(
+                (
+                    s.id,
+                    s.name,
+                    s.native_name,
+                    s.language,
+                    s.category,
+                    s.homepage_url,
+                    s.feed_url,
+                    1 if s.enabled else 0,
+                    now_iso,
+                )
+            )
+        await db.prepare(sql).bind(*params).run()
 
 
 async def list_sources_db(
@@ -308,62 +296,63 @@ async def delete_source_db(db: Any, source_id: str) -> bool:
 
 
 async def mark_sources_checked(db: Any, statuses: list[tuple[str, str, str]]) -> None:
-    """Batch-update (source_id, checked_at, status_text) in D1."""
+    """Update (source_id, checked_at, status_text) in D1."""
     if db is None or not statuses:
         return
     sql = "UPDATE sources SET last_checked_at = ?, last_status = ? WHERE id = ?"
-    statements = [
-        db.prepare(sql).bind(checked_at, status_text[:180], source_id)
-        for source_id, checked_at, status_text in statuses
-    ]
-    await _run_batch(db, statements, chunk_size=25)
+    for source_id, checked_at, status_text in statuses:
+        await db.prepare(sql).bind(checked_at, status_text[:180], source_id).run()
 
 
 async def upsert_articles(db: Any, articles: list[CrawledArticle]) -> int:
-    """Insert or update crawled articles in Cloudflare D1."""
+    """Insert or update crawled articles in Cloudflare D1 using multi-row SQL upserts."""
     if db is None or not articles:
         return 0
 
-    sql = """
-        INSERT INTO articles (
-            id, source_id, source_name, source_language, category,
-            title, url, published_at, fetched_at, excerpt, body_text, image_url, event_key
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(url) DO UPDATE SET
-            source_name = excluded.source_name,
-            category = excluded.category,
-            title = excluded.title,
-            published_at = COALESCE(excluded.published_at, articles.published_at),
-            fetched_at = excluded.fetched_at,
-            excerpt = CASE WHEN length(excluded.excerpt) > length(articles.excerpt) THEN excluded.excerpt ELSE articles.excerpt END,
-            body_text = CASE WHEN length(excluded.body_text) > length(articles.body_text) THEN excluded.body_text ELSE articles.body_text END,
-            image_url = COALESCE(excluded.image_url, articles.image_url),
-            event_key = excluded.event_key
-    """
-
-    statements = []
-    for article in articles:
-        event_key = article.event_key or compute_event_key(article.title)
-        statements.append(
-            db.prepare(sql).bind(
-                article.id,
-                article.source_id,
-                article.source_name,
-                article.source_language,
-                article.category,
-                article.title,
-                article.url,
-                article.published_at,
-                article.fetched_at,
-                article.excerpt,
-                article.body_text,
-                article.image_url,
-                event_key,
+    # 13 bound params per article -> 7 rows per query = 91 params (under D1's 100-param limit)
+    chunk_size = 7
+    for idx in range(0, len(articles), chunk_size):
+        batch = articles[idx : idx + chunk_size]
+        placeholders = ", ".join("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)" for _ in batch)
+        sql = f"""
+            INSERT INTO articles (
+                id, source_id, source_name, source_language, category,
+                title, url, published_at, fetched_at, excerpt, body_text, image_url, event_key
+            ) VALUES {placeholders}
+            ON CONFLICT(url) DO UPDATE SET
+                source_name = excluded.source_name,
+                category = excluded.category,
+                title = excluded.title,
+                published_at = COALESCE(excluded.published_at, articles.published_at),
+                fetched_at = excluded.fetched_at,
+                excerpt = CASE WHEN length(excluded.excerpt) > length(articles.excerpt) THEN excluded.excerpt ELSE articles.excerpt END,
+                body_text = CASE WHEN length(excluded.body_text) > length(articles.body_text) THEN excluded.body_text ELSE articles.body_text END,
+                image_url = COALESCE(excluded.image_url, articles.image_url),
+                event_key = excluded.event_key
+        """
+        params: list[Any] = []
+        for article in batch:
+            event_key = article.event_key or compute_event_key(article.title)
+            params.extend(
+                (
+                    article.id,
+                    article.source_id,
+                    article.source_name,
+                    article.source_language,
+                    article.category,
+                    article.title,
+                    article.url,
+                    article.published_at,
+                    article.fetched_at,
+                    article.excerpt,
+                    article.body_text,
+                    article.image_url,
+                    event_key,
+                )
             )
-        )
+        await db.prepare(sql).bind(*params).run()
 
-    await _run_batch(db, statements, chunk_size=25)
-    return len(statements)
+    return len(articles)
 
 
 async def list_recent_articles(
