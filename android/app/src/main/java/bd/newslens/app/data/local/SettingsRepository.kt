@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import bd.newslens.app.BuildConfig
 import bd.newslens.app.data.model.NewsEvent
+import bd.newslens.app.data.model.PublishedStory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -32,6 +33,7 @@ data class AppPreferences(
     val languageFilter: String = "all",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val bookmarkedEvents: Map<String, NewsEvent> = emptyMap(),
+    val bookmarkedStories: Map<String, PublishedStory> = emptyMap(),
 ) {
     val effectiveBaseUrl: String
         get() = customBaseUrl.trim().ifBlank { BuildConfig.API_BASE_URL }
@@ -52,6 +54,7 @@ class SettingsRepository(private val context: Context) {
         val LANGUAGE_FILTER = stringPreferencesKey("language_filter")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val BOOKMARKED_EVENTS_JSON = stringSetPreferencesKey("bookmarked_events_json")
+        val BOOKMARKED_STORIES_JSON = stringSetPreferencesKey("bookmarked_stories_json")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -61,12 +64,19 @@ class SettingsRepository(private val context: Context) {
             }
             .associateBy { it.id }
 
+        val savedStories = prefs[Keys.BOOKMARKED_STORIES_JSON].orEmpty()
+            .mapNotNull { encoded ->
+                runCatching { json.decodeFromString(PublishedStory.serializer(), encoded) }.getOrNull()
+            }
+            .associateBy { it.id }
+
         AppPreferences(
             customBaseUrl = prefs[Keys.CUSTOM_BASE_URL].orEmpty(),
             refreshToken = prefs[Keys.REFRESH_TOKEN].orEmpty(),
             languageFilter = prefs[Keys.LANGUAGE_FILTER] ?: "all",
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
             bookmarkedEvents = savedEvents,
+            bookmarkedStories = savedStories,
         )
     }
 
@@ -120,6 +130,27 @@ class SettingsRepository(private val context: Context) {
             }
 
             prefs[Keys.BOOKMARKED_EVENTS_JSON] = existing.values
+                .map { json.encodeToString(it) }
+                .toSet()
+        }
+    }
+
+    suspend fun toggleStoryBookmark(story: PublishedStory) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.BOOKMARKED_STORIES_JSON].orEmpty()
+                .mapNotNull { encoded ->
+                    runCatching { json.decodeFromString(PublishedStory.serializer(), encoded) }.getOrNull()
+                }
+                .associateBy { it.id }
+                .toMutableMap()
+
+            if (existing.containsKey(story.id)) {
+                existing.remove(story.id)
+            } else {
+                existing[story.id] = story
+            }
+
+            prefs[Keys.BOOKMARKED_STORIES_JSON] = existing.values
                 .map { json.encodeToString(it) }
                 .toSet()
         }

@@ -75,23 +75,44 @@ def parse_timestamp(raw: str | None, fallback_iso: str) -> str:
     if not raw or not raw.strip():
         return fallback_iso
     text = raw.strip()
+    dt: datetime | None = None
     # Try RFC 2822 (RSS pubDate)
     try:
         dt = parsedate_to_datetime(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     except (TypeError, ValueError):
-        pass
+        dt = None
+
     # Try ISO 8601 (Atom updated/published)
+    if dt is None:
+        try:
+            normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+            dt = datetime.fromisoformat(normalized)
+        except ValueError:
+            return fallback_iso
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+
+    # Guard against Bangladeshi RSS feeds that emit Dhaka local time (+06:00) labeled as GMT/UTC
     try:
-        normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
-        dt = datetime.fromisoformat(normalized)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        ref_str = fallback_iso[:-1] + "+00:00" if fallback_iso.endswith("Z") else fallback_iso
+        ref_dt = datetime.fromisoformat(ref_str)
+        if ref_dt.tzinfo is None:
+            ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+        ahead_seconds = (dt - ref_dt).total_seconds()
+        if ahead_seconds > 600:  # > 10 minutes in the future
+            from datetime import timedelta
+
+            if ahead_seconds <= 7 * 3600:
+                dt = dt - timedelta(hours=6)
+            if (dt - ref_dt).total_seconds() > 600:
+                dt = ref_dt
     except ValueError:
-        return fallback_iso
+        pass
+
+    return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def strip_html(raw: str | None, max_chars: int = 600) -> str:
@@ -219,6 +240,8 @@ def parse_feed_xml(
     else:
         channel = next((el for el in root if _local_name(el.tag) == "channel"), root)
         entries = [el for el in channel if _local_name(el.tag) == "item"]
+        if not entries:
+            entries = [el for el in root if _local_name(el.tag) == "item"]
 
     for entry in entries:
         if len(articles) >= max_items:

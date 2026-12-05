@@ -253,4 +253,113 @@ class NewsLensApiClientTest {
         assertEquals("DELETE", deleteReq.method)
         assertEquals("/api/sources/rajshahi_daily", deleteReq.path)
     }
+
+    @Test
+    fun parsesAiEditionNewsroomRunAndLogs() = runTest {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "generated_at": "2026-12-05T20:00:00Z",
+                      "language": "bn",
+                      "count": 1,
+                      "stories": [
+                        {
+                          "id": "story_bb1",
+                          "event_key": "evt_bb1",
+                          "scope": "national",
+                          "category": "অর্থনীতি",
+                          "priority_tier": "breaking",
+                          "importance_score": 88,
+                          "headline_bn": "মূল্যস্ফীতি নিয়ন্ত্রণে বাংলাদেশ ব্যাংকের নতুন নীতিমালা",
+                          "lead_bn": "নতুন নীতিমালা ঘোষণা করেছে কেন্দ্রীয় ব্যাংক।",
+                          "body_bn": "বিস্তারিত প্রতিবেদন।",
+                          "key_points_bn": ["মূল পয়েন্ট ১", "মূল পয়েন্ট ২"],
+                          "source_analysis_bn": "২টি সূত্র যাচাইকৃত।",
+                          "editor_verdict": "published",
+                          "editor_notes_bn": "AI Editor যাচাইকৃত।",
+                          "generation_mode": "workers_ai",
+                          "source_count": 2,
+                          "published_at": "2026-12-05T19:30:00Z",
+                          "updated_at": "2026-12-05T19:45:00Z",
+                          "articles": []
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val edition = client.fetchEdition(baseUrl = baseUrl, limit = 30, scope = "national")
+        assertEquals("bn", edition.language)
+        assertEquals(1, edition.count)
+        assertEquals("breaking", edition.stories.first().priorityTier)
+        assertEquals(88, edition.stories.first().importanceScore)
+        val edReq = server.takeRequest()
+        assertTrue(edReq.path.orEmpty().contains("/api/edition"))
+        assertTrue(edReq.path.orEmpty().contains("scope=national"))
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "status": "ok",
+                      "candidates_evaluated": 20,
+                      "eligible_candidates": 6,
+                      "dropped_low_priority": 14,
+                      "published": 3,
+                      "updated": 0,
+                      "held": 1,
+                      "skipped": 2,
+                      "story_ids": ["story_bb1"]
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val runRes = client.runNewsroom(baseUrl = baseUrl, refreshToken = "tok-2", maxStories = 4)
+        assertEquals(3, runRes.published)
+        assertEquals(14, runRes.droppedLowPriority)
+        val runReq = server.takeRequest()
+        assertEquals("POST", runReq.method)
+        assertEquals("/api/newsroom/run?max_stories=4", runReq.path)
+        assertEquals("tok-2", runReq.getHeader("x-refresh-token"))
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "count": 1,
+                      "logs": [
+                        {
+                          "id": 1,
+                          "event_key": "evt_bb1",
+                          "candidate_title": "বাংলাদেশ ব্যাংকের নীতিমালা",
+                          "scope": "national",
+                          "importance_score": 88,
+                          "source_count": 2,
+                          "decision": "published",
+                          "reason_bn": "২টি সূত্র যাচাইকৃত",
+                          "story_id": "story_bb1",
+                          "created_at": "2026-12-05T19:45:00Z"
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val logs = client.fetchEditorialLogs(baseUrl = baseUrl, limit = 10)
+        assertEquals(1, logs.count)
+        assertEquals("published", logs.logs.first().decision)
+        server.takeRequest()
+    }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bd.newslens.app.BuildConfig
 import bd.newslens.app.data.local.ThemeMode
@@ -61,6 +63,8 @@ fun SettingsScreen(
     onSaveBackendConfig: (url: String, token: String) -> Unit,
     onCheckHealth: () -> Unit,
     onTriggerRefresh: () -> Unit,
+    onRunNewsroomNow: () -> Unit,
+    onLoadEditorialLogs: () -> Unit,
     onThemeSelected: (ThemeMode) -> Unit,
     onToggleDemoPreview: (Boolean) -> Unit,
 ) {
@@ -78,11 +82,11 @@ fun SettingsScreen(
             title = {
                 Column {
                     Text(
-                        text = "Backend & Settings",
+                        text = "AI নিউজরুম ও সেটিংস",
                         style = MaterialTheme.typography.headlineMedium,
                     )
                     Text(
-                        text = "Cloudflare Worker API · v${BuildConfig.VERSION_NAME}",
+                        text = "Cloudflare Worker + AI Desk · v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -100,6 +104,104 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            // AI Newsroom Desk Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "AI Journalist ও AI Editor ডেস্ক",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "একাধিক দেশি ও বৈশ্বিক সূত্র বিশ্লেষণ করে শুধুমাত্র গুরুত্বপূর্ণ জাতীয় ও আন্তর্জাতিক সংবাদ বাংলায় যাচাই ও প্রকাশ করে।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onRunNewsroomNow,
+                                enabled = !uiState.isRunningNewsroom,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                if (uiState.isRunningNewsroom) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                } else {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (uiState.isRunningNewsroom) "চলছে…" else "AI নিউজরুম চালান")
+                            }
+                            OutlinedButton(onClick = onLoadEditorialLogs) {
+                                Text("এডিটর লগ")
+                            }
+                        }
+
+                        if (!uiState.newsroomMessage.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = uiState.newsroomMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        if (uiState.editorialLogs.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "সর্বশেষ এডিটরিয়াল সিদ্ধান্ত (${uiState.editorialLogs.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            uiState.editorialLogs.take(6).forEach { log ->
+                                val badge = when (log.decision) {
+                                    "published", "revised_and_published", "updated" -> "প্রকাশিত"
+                                    "held_by_editor" -> "সম্পাদক স্থগিত"
+                                    else -> "বাদ"
+                                }
+                                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                    Text(
+                                        text = "[$badge · স্কোর ${log.importanceScore}] ${log.candidateTitle}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (log.reasonBn.isNotBlank()) {
+                                        Text(
+                                            text = log.reasonBn,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Worker URL & Token Card
             item {
                 Card(
@@ -134,7 +236,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = tokenInput,
                             onValueChange = { tokenInput = it },
-                            label = { Text("Refresh Token (optional, for POST /api/refresh)") },
+                            label = { Text("Refresh Token (optional, for admin endpoints)") },
                             placeholder = { Text("x-refresh-token secret") },
                             singleLine = true,
                             visualTransformation = if (showToken) {
@@ -187,7 +289,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Health & Manual Refresh Card
+            // Health & Manual Feed Sync Card
             item {
                 OutlinedCard(
                     shape = RoundedCornerShape(16.dp),
@@ -197,12 +299,12 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Worker Health & Sync",
+                            text = "Worker Health & Feed Sync",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Test GET /api/health or trigger POST /api/refresh manually outside the 15-minute Cron schedule.",
+                            text = "Check D1 status or manually fetch the next rotating batch of newspaper RSS feeds.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -239,7 +341,7 @@ fun SettingsScreen(
                                     Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                                 }
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Refresh Now")
+                                Text("Refresh Feeds")
                             }
                         }
 
@@ -260,17 +362,13 @@ fun SettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Status: ${uiState.health.status.uppercase()} · D1: ${uiState.health.database}",
+                                            text = "Status: ${uiState.health.status.uppercase()} · v${uiState.health.version}",
                                             style = MaterialTheme.typography.labelLarge,
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = if (uiState.health.configuredSources > 0) {
-                                            "${uiState.health.articleCount} articles · ${uiState.health.activeSources} indexed / ${uiState.health.configuredSources} enabled sources"
-                                        } else {
-                                            "${uiState.health.articleCount} articles stored across ${uiState.health.activeSources} active sources"
-                                        },
+                                        text = "${uiState.health.publishedStories} published AI stories · ${uiState.health.articleCount} raw articles · ${uiState.health.configuredSources} enabled sources",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     val lastRun = uiState.health.lastRefresh
@@ -315,7 +413,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Appearance & Preview Mode Card
+            // Appearance Card
             item {
                 OutlinedCard(
                     shape = RoundedCornerShape(16.dp),
@@ -349,11 +447,11 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Sample Preview Mode",
+                                    text = "Raw Wire Sample Preview",
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                                 Text(
-                                    text = "Inspect multi-source cards offline before deploying Cloudflare.",
+                                    text = "Preview local sample clusters offline in the Wire tab.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

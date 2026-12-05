@@ -258,7 +258,7 @@ fun SourcesScreen(
 }
 
 private fun rememberCategories(sources: List<NewsSource>): List<String> {
-    val preferredOrder = listOf("National", "Online", "Business", "TV News", "Regional", "Sports")
+    val preferredOrder = listOf("National", "Global", "Online", "Business", "TV News", "Regional", "Sports")
     val present = sources.map { it.category }.filter { it.isNotBlank() }.distinct()
     val ordered = preferredOrder.filter { p -> present.any { it.equals(p, ignoreCase = true) } }
     val extras = present.filter { c -> preferredOrder.none { it.equals(c, ignoreCase = true) } }.sorted()
@@ -509,7 +509,7 @@ private fun AddSourceDialog(
 
                 Text(text = "Category", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val cats = listOf("National", "Online", "Business", "TV News", "Regional", "Sports")
+                    val cats = listOf("National", "Global", "Online", "Business", "TV News", "Regional", "Sports")
                     items(cats) { cat ->
                         FilterChip(
                             selected = category == cat,

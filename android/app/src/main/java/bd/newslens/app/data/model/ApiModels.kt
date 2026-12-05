@@ -4,6 +4,72 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class EditionResponse(
+    @SerialName("generated_at") val generatedAt: String = "",
+    val language: String = "bn",
+    val count: Int = 0,
+    val stories: List<PublishedStory> = emptyList(),
+)
+
+@Serializable
+data class PublishedStory(
+    val id: String,
+    @SerialName("event_key") val eventKey: String = "",
+    val scope: String = "national", // "national" | "global"
+    val category: String = "জাতীয়",
+    @SerialName("priority_tier") val priorityTier: String = "brief", // "breaking" | "lead" | "brief"
+    @SerialName("importance_score") val importanceScore: Int = 60,
+    @SerialName("headline_bn") val headlineBn: String,
+    @SerialName("lead_bn") val leadBn: String = "",
+    @SerialName("body_bn") val bodyBn: String = "",
+    @SerialName("key_points_bn") val keyPointsBn: List<String> = emptyList(),
+    @SerialName("source_analysis_bn") val sourceAnalysisBn: String = "",
+    @SerialName("editor_verdict") val editorVerdict: String = "published",
+    @SerialName("editor_notes_bn") val editorNotesBn: String = "",
+    @SerialName("generation_mode") val generationMode: String = "workers_ai",
+    @SerialName("journalist_model") val journalistModel: String = "",
+    @SerialName("editor_model") val editorModel: String = "",
+    @SerialName("source_count") val sourceCount: Int = 1,
+    @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("published_at") val publishedAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+    val articles: List<ArticleItem> = emptyList(),
+)
+
+@Serializable
+data class NewsroomRunResponse(
+    val status: String = "ok",
+    @SerialName("candidates_evaluated") val candidatesEvaluated: Int = 0,
+    @SerialName("eligible_candidates") val eligibleCandidates: Int = 0,
+    @SerialName("dropped_low_priority") val droppedLowPriority: Int = 0,
+    val published: Int = 0,
+    val updated: Int = 0,
+    val held: Int = 0,
+    val skipped: Int = 0,
+    @SerialName("story_ids") val storyIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class EditorialLogsResponse(
+    val count: Int = 0,
+    val logs: List<EditorialLogItem> = emptyList(),
+)
+
+@Serializable
+data class EditorialLogItem(
+    val id: Int = 0,
+    @SerialName("event_key") val eventKey: String = "",
+    @SerialName("candidate_title") val candidateTitle: String = "",
+    val scope: String = "",
+    @SerialName("importance_score") val importanceScore: Int = 0,
+    @SerialName("source_count") val sourceCount: Int = 1,
+    val decision: String = "",
+    @SerialName("reason_bn") val reasonBn: String = "",
+    @SerialName("story_id") val storyId: String? = null,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
 data class EventsResponse(
     @SerialName("generated_at") val generatedAt: String = "",
     @SerialName("total_articles") val totalArticles: Int = 0,
@@ -97,9 +163,11 @@ data class HealthResponse(
     val status: String = "unknown",
     val version: String = "",
     val database: String = "unknown",
+    @SerialName("ai_newsroom_enabled") val aiNewsroomEnabled: Boolean = true,
     @SerialName("article_count") val articleCount: Int = 0,
     @SerialName("active_sources") val activeSources: Int = 0,
     @SerialName("configured_sources") val configuredSources: Int = 0,
+    @SerialName("published_stories") val publishedStories: Int = 0,
     @SerialName("last_refresh") val lastRefresh: RefreshRunInfo? = null,
 )
 

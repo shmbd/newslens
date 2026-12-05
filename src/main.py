@@ -1,4 +1,4 @@
-"""NewsLens BD Cloudflare Python Worker + FastAPI entrypoint."""
+"""NewsLens BD Cloudflare Python Worker + FastAPI entrypoint (v0.4.0 AI Newsroom)."""
 
 from __future__ import annotations
 
@@ -22,16 +22,21 @@ try:
         normalize_url,
         utc_now_iso,
     )
+    from .newsroom.pipeline import run_newsroom_cycle
     from .sources import NewsSource, slugify_source_id
     from .storage import (
         create_source_db,
         delete_source_db,
         get_health_stats,
+        get_published_story_by_id,
         get_source_db,
+        list_editorial_logs,
+        list_published_stories,
         list_recent_articles,
         list_sources_db,
         list_sources_for_refresh,
         mark_sources_checked,
+        prune_old_records,
         record_refresh_run,
         update_source_db,
         upsert_articles,
@@ -48,16 +53,21 @@ except ImportError:
         normalize_url,
         utc_now_iso,
     )
+    from newsroom.pipeline import run_newsroom_cycle
     from sources import NewsSource, slugify_source_id
     from storage import (
         create_source_db,
         delete_source_db,
         get_health_stats,
+        get_published_story_by_id,
         get_source_db,
+        list_editorial_logs,
+        list_published_stories,
         list_recent_articles,
         list_sources_db,
         list_sources_for_refresh,
         mark_sources_checked,
+        prune_old_records,
         record_refresh_run,
         update_source_db,
         upsert_articles,
@@ -74,12 +84,12 @@ except ImportError:
         env: Any = None
 
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 app = FastAPI(
-    title="NewsLens BD API",
+    title="NewsLens BD AI Newsroom API",
     version=APP_VERSION,
-    description="Cloudflare Workers + D1 multi-source news aggregation API for NewsLens BD.",
+    description="Cloudflare Workers + D1 + Workers AI Newsroom (AI Journalist + AI Editor) for NewsLens BD.",
 )
 
 app.add_middleware(
@@ -159,11 +169,13 @@ async def run_refresh_pipeline(
     enrich_pages: bool = False,
     source_id: str | None = None,
     max_sources_override: int | None = None,
+    run_newsroom: bool = False,
 ) -> dict[str, Any]:
-    """Fetch feeds from a rotating batch of enabled Bangladeshi publishers and persist to D1."""
+    """Fetch feeds from a rotating batch of enabled publishers, persist to D1, and optionally run AI Newsroom."""
     db = _get_db(env)
     max_per_source = _get_env_int(env, "MAX_ARTICLES_PER_SOURCE", 8)
     max_sources = max_sources_override or _get_env_int(env, "MAX_SOURCES_PER_RUN", 18)
+    retention_days = _get_env_int(env, "ARTICLE_RETENTION_DAYS", 14)
     started_at = utc_now_iso()
 
     sources = await list_sources_for_refresh(db=db, max_sources=max_sources, source_id=source_id)
@@ -236,6 +248,19 @@ async def run_refresh_pipeline(
         except Exception as exc:
             errors.append(f"refresh_runs: {exc}")
 
+        if source_id is None:
+            try:
+                await prune_old_records(db=db, retention_days=retention_days)
+            except Exception as exc:
+                errors.append(f"prune: {exc}")
+
+    newsroom_summary: dict[str, Any] | None = None
+    if run_newsroom and db is not None:
+        try:
+            newsroom_summary = await run_newsroom_cycle(env=env, db=db)
+        except Exception as exc:
+            errors.append(f"newsroom: {exc}")
+
     return {
         "status": status,
         "trigger": trigger_type,
@@ -245,21 +270,27 @@ async def run_refresh_pipeline(
         "articles_fetched": len(all_articles),
         "articles_upserted": upserted,
         "errors": errors,
+        "newsroom": newsroom_summary,
     }
 
 
 @app.get("/")
 async def service_info(request: Request) -> dict[str, Any]:
     env = _get_env(request)
-    ai_enabled = _get_env_str(env, "USE_AI_SUMMARIES", "false").lower() == "true"
+    ai_enabled = _get_env_str(env, "AI_NEWSROOM_ENABLED", "true").lower() == "true"
     return {
-        "service": "NewsLens BD API",
+        "service": "NewsLens BD AI Newsroom API",
         "version": APP_VERSION,
         "status": "ok",
-        "ai_summaries_enabled": ai_enabled,
+        "output_language": "bn",
+        "ai_newsroom_enabled": ai_enabled,
         "endpoints": [
             "GET /",
             "GET /api/health",
+            "GET /api/edition",
+            "GET /api/edition/{story_id}",
+            "POST /api/newsroom/run",
+            "GET /api/newsroom/logs",
             "GET /api/sources",
             "POST /api/sources",
             "PATCH /api/sources/{source_id}",
@@ -279,10 +310,74 @@ async def health(request: Request) -> dict[str, Any]:
         return {
             "status": "ok" if stats["database"] == "ok" else "degraded",
             "version": APP_VERSION,
+            "ai_newsroom_enabled": _get_env_str(env, "AI_NEWSROOM_ENABLED", "true").lower() == "true",
             **stats,
         }
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Database health check failed: {exc}") from exc
+
+
+@app.get("/api/edition")
+async def edition_feed(
+    request: Request,
+    limit: int = Query(default=30, ge=1, le=100),
+    scope: str | None = Query(default=None, description="Filter by scope: all, national, global"),
+    category: str | None = Query(default=None, description="Filter by Bangla category"),
+    q: str | None = Query(default=None, description="Search keyword"),
+) -> dict[str, Any]:
+    """Return AI Journalist + AI Editor approved Bangla news stories."""
+    env = _get_env(request)
+    db = _get_db(env)
+    scope_filter = None if not scope or scope.lower() == "all" else scope.lower()
+    stories = await list_published_stories(
+        db=db,
+        limit=limit,
+        scope=scope_filter,
+        category=category,
+        query=q,
+    )
+    return {
+        "generated_at": utc_now_iso(),
+        "language": "bn",
+        "count": len(stories),
+        "stories": stories,
+    }
+
+
+@app.get("/api/edition/{story_id}")
+async def edition_story_detail(story_id: str, request: Request) -> dict[str, Any]:
+    env = _get_env(request)
+    db = _get_db(env)
+    story = await get_published_story_by_id(db, story_id)
+    if story is None:
+        raise HTTPException(status_code=404, detail=f"Story '{story_id}' not found")
+    return {"story": story}
+
+
+@app.post("/api/newsroom/run")
+async def manual_newsroom_run(
+    request: Request,
+    max_stories: int = Query(default=4, ge=1, le=8),
+    x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
+) -> dict[str, Any]:
+    """Manually trigger the AI Journalist + AI Editor desk to evaluate & publish top Bangla stories."""
+    env = _get_env(request)
+    _verify_admin_token(env, x_refresh_token)
+    db = _get_db(env)
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database binding DB is not configured")
+    return await run_newsroom_cycle(env=env, db=db, max_stories_override=max_stories)
+
+
+@app.get("/api/newsroom/logs")
+async def newsroom_logs(
+    request: Request,
+    limit: int = Query(default=30, ge=1, le=100),
+) -> dict[str, Any]:
+    env = _get_env(request)
+    db = _get_db(env)
+    logs = await list_editorial_logs(db=db, limit=limit)
+    return {"count": len(logs), "logs": logs}
 
 
 @app.get("/api/sources")
@@ -419,6 +514,7 @@ async def events_feed(
     source: str | None = Query(default=None, description="Filter by source_id"),
     q: str | None = Query(default=None, description="Search keyword"),
 ) -> dict[str, Any]:
+    """Raw wire event feed (extractive clustering across all sources; AI quota reserved for /api/edition)."""
     env = _get_env(request)
     db = _get_db(env)
 
@@ -433,7 +529,7 @@ async def events_feed(
     events = await cluster_articles_into_events(
         articles=articles,
         limit=limit,
-        env=env,
+        env=None,
         query=q,
     )
 
@@ -450,6 +546,7 @@ async def manual_refresh(
     request: Request,
     source_id: str | None = Query(default=None, description="Optional single source_id to refresh"),
     max_sources: int | None = Query(default=None, ge=1, le=24),
+    run_newsroom: bool = Query(default=False, description="Also run AI Newsroom after feed refresh"),
     x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
 ) -> dict[str, Any]:
     env = _get_env(request)
@@ -461,6 +558,7 @@ async def manual_refresh(
         fetcher=fetcher,
         source_id=source_id,
         max_sources_override=max_sources,
+        run_newsroom=run_newsroom,
     )
 
 
@@ -473,4 +571,4 @@ class Default(WorkerEntrypoint):
         return await asgi.fetch(app, request, self.env)
 
     async def scheduled(self, controller: Any, env: Any, ctx: Any) -> None:
-        await run_refresh_pipeline(env=env or self.env, trigger_type="cron")
+        await run_refresh_pipeline(env=env or self.env, trigger_type="cron", run_newsroom=True)

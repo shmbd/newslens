@@ -185,7 +185,7 @@ def test_root_and_sources_auto_seeding_and_initial_health(fake_env):
 
     root_resp = client.get("/")
     assert root_resp.status_code == 200
-    assert root_resp.json()["service"] == "NewsLens BD API"
+    assert "NewsLens BD" in root_resp.json()["service"]
     assert "POST /api/sources" in root_resp.json()["endpoints"]
 
     sources_resp = client.get("/api/sources")
@@ -323,6 +323,9 @@ def test_dynamic_source_crud_and_rss_autodiscovery(fake_env):
 
 @pytest.mark.asyncio
 async def test_workers_ai_summary_and_fallback_and_rotating_batch(fake_env):
+    from src.clustering import cluster_articles_into_events
+    from src.storage import list_recent_articles
+
     # Rotating refresh batch respects MAX_SOURCES_PER_RUN
     run1 = await run_refresh_pipeline(fake_env, trigger_type="cron", fetcher=make_mock_fetcher())
     assert run1["sources_checked"] == 18
@@ -342,8 +345,8 @@ async def test_workers_ai_summary_and_fallback_and_rotating_batch(fake_env):
     fake_env.USE_AI_SUMMARIES = "true"
     fake_env.AI = WorkingAI()
 
-    client = TestClient(app)
-    ai_events = client.get("/api/events?q=Metro").json()["events"]
+    raw = await list_recent_articles(fake_env.DB, limit=20)
+    ai_events = await cluster_articles_into_events(raw, limit=10, env=fake_env, query="Metro")
     assert ai_events[0]["summary_mode"] == "workers_ai"
     assert "commuter congestion" in ai_events[0]["summary"]
 
@@ -352,6 +355,6 @@ async def test_workers_ai_summary_and_fallback_and_rotating_batch(fake_env):
             raise RuntimeError("AI quota exceeded")
 
     fake_env.AI = BrokenAI()
-    fallback_events = client.get("/api/events?q=Metro").json()["events"]
+    fallback_events = await cluster_articles_into_events(raw, limit=10, env=fake_env, query="Metro")
     assert fallback_events[0]["summary_mode"] == "extractive"
     assert len(fallback_events[0]["summary"]) > 20

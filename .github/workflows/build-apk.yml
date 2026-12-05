@@ -28,7 +28,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install fastapi beautifulsoup4 httpx pytest pytest-asyncio
-          PYTHONPATH=. pytest -v tests/test_backend.py
+          PYTHONPATH=. pytest -v tests/
 
   build-android-apk:
     name: Build Android APKs

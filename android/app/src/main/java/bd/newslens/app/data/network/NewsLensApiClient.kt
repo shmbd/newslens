@@ -2,8 +2,11 @@ package bd.newslens.app.data.network
 
 import bd.newslens.app.data.model.CreateSourcePayload
 import bd.newslens.app.data.model.DeleteSourceResponse
+import bd.newslens.app.data.model.EditionResponse
+import bd.newslens.app.data.model.EditorialLogsResponse
 import bd.newslens.app.data.model.EventsResponse
 import bd.newslens.app.data.model.HealthResponse
+import bd.newslens.app.data.model.NewsroomRunResponse
 import bd.newslens.app.data.model.RefreshResponse
 import bd.newslens.app.data.model.SourceMutationResponse
 import bd.newslens.app.data.model.SourcesResponse
@@ -60,6 +63,72 @@ class NewsLensApiClient(
             throw ApiException("Production builds require an HTTPS Worker URL (usesCleartextTraffic=false).")
         }
         return trimmed
+    }
+
+    suspend fun fetchEdition(
+        baseUrl: String,
+        limit: Int = 30,
+        scope: String? = null,
+        category: String? = null,
+        query: String? = null,
+    ): EditionResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val urlBuilder = "$cleanBase/api/edition".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException("Unable to construct /api/edition URL")
+        urlBuilder.addQueryParameter("limit", limit.coerceIn(1, 100).toString())
+        if (!scope.isNullOrBlank() && scope != "all") {
+            urlBuilder.addQueryParameter("scope", scope)
+        }
+        if (!category.isNullOrBlank() && category != "সব") {
+            urlBuilder.addQueryParameter("category", category)
+        }
+        if (!query.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("q", query.trim())
+        }
+
+        val request = Request.Builder()
+            .url(urlBuilder.build())
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        executeAndDecode(request, EditionResponse.serializer())
+    }
+
+    suspend fun runNewsroom(
+        baseUrl: String,
+        refreshToken: String?,
+        maxStories: Int = 4,
+    ): NewsroomRunResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val urlBuilder = "$cleanBase/api/newsroom/run".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException("Unable to construct /api/newsroom/run URL")
+        urlBuilder.addQueryParameter("max_stories", maxStories.coerceIn(1, 8).toString())
+
+        val builder = Request.Builder()
+            .url(urlBuilder.build())
+            .header("Accept", "application/json")
+            .post("{}".toRequestBody(jsonMediaType))
+        if (!refreshToken.isNullOrBlank()) {
+            builder.header("x-refresh-token", refreshToken.trim())
+        }
+        executeAndDecode(builder.build(), NewsroomRunResponse.serializer())
+    }
+
+    suspend fun fetchEditorialLogs(
+        baseUrl: String,
+        limit: Int = 25,
+    ): EditorialLogsResponse = withContext(Dispatchers.IO) {
+        val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
+        val urlBuilder = "$cleanBase/api/newsroom/logs".toHttpUrlOrNull()?.newBuilder()
+            ?: throw ApiException("Unable to construct /api/newsroom/logs URL")
+        urlBuilder.addQueryParameter("limit", limit.coerceIn(1, 100).toString())
+        val request = Request.Builder()
+            .url(urlBuilder.build())
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        executeAndDecode(request, EditorialLogsResponse.serializer())
     }
 
     suspend fun fetchEvents(
@@ -178,12 +247,16 @@ class NewsLensApiClient(
         baseUrl: String,
         refreshToken: String?,
         sourceId: String? = null,
+        runNewsroom: Boolean = false,
     ): RefreshResponse = withContext(Dispatchers.IO) {
         val cleanBase = normalizeAndValidateBaseUrl(baseUrl)
         val urlBuilder = "$cleanBase/api/refresh".toHttpUrlOrNull()?.newBuilder()
             ?: throw ApiException("Unable to construct /api/refresh URL")
         if (!sourceId.isNullOrBlank()) {
             urlBuilder.addQueryParameter("source_id", sourceId)
+        }
+        if (runNewsroom) {
+            urlBuilder.addQueryParameter("run_newsroom", "true")
         }
         val builder = Request.Builder()
             .url(urlBuilder.build())
@@ -237,9 +310,9 @@ class NewsLensApiClient(
 
     companion object {
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
 }
