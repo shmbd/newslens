@@ -53,28 +53,42 @@ async def upsert_articles(db: Any, articles: list[CrawledArticle]) -> int:
             event_key = excluded.event_key
     """
 
-    upserted = 0
+    statements = []
     for article in articles:
         event_key = article.event_key or compute_event_key(article.title)
-        stmt = db.prepare(sql).bind(
-            article.id,
-            article.source_id,
-            article.source_name,
-            article.source_language,
-            article.category,
-            article.title,
-            article.url,
-            article.published_at,
-            article.fetched_at,
-            article.excerpt,
-            article.body_text,
-            article.image_url,
-            event_key,
+        statements.append(
+            db.prepare(sql).bind(
+                article.id,
+                article.source_id,
+                article.source_name,
+                article.source_language,
+                article.category,
+                article.title,
+                article.url,
+                article.published_at,
+                article.fetched_at,
+                article.excerpt,
+                article.body_text,
+                article.image_url,
+                event_key,
+            )
         )
-        await stmt.run()
-        upserted += 1
 
-    return upserted
+    if hasattr(db, "batch"):
+        for idx in range(0, len(statements), 25):
+            chunk: Any = statements[idx : idx + 25]
+            try:
+                from pyodide.ffi import to_js  # type: ignore
+
+                chunk = to_js(chunk)
+            except ImportError:
+                pass
+            await db.batch(chunk)
+    else:
+        for stmt in statements:
+            await stmt.run()
+
+    return len(statements)
 
 
 async def list_recent_articles(

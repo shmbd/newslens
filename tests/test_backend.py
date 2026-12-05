@@ -50,15 +50,21 @@ class FakeD1Database:
     def prepare(self, sql: str) -> FakeD1Statement:
         return FakeD1Statement(self.conn, sql)
 
+    async def batch(self, statements: list[FakeD1Statement]) -> list[dict[str, Any]]:
+        results = []
+        for stmt in statements:
+            results.append(await stmt.run())
+        return results
+
 
 SAMPLE_RSS_DAILY_STAR = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
   <channel>
     <title>The Daily Star</title>
     <item>
-      <title>Dhaka Metro Rail extends evening train schedule for commuters</title>
+      <title><a href="/news/dhaka-metro-rail-schedule">Dhaka Metro Rail extends evening train schedule for commuters</a></title>
       <link>https://www.thedailystar.net/news/dhaka-metro-rail-schedule?utm_source=rss</link>
-      <pubDate>Fri, 04 Dec 2026 14:00:00 GMT</pubDate>
+      <pubDate>Fri, 04 Dec 26 14:00:00 +0600</pubDate>
       <category>Transport</category>
       <description><![CDATA[<p>DMTCL announced extended metro rail operating hours across Motijheel to Uttara stations starting next week to ease rush-hour congestion.</p>]]></description>
       <media:thumbnail url="https://www.thedailystar.net/images/metro.jpg" />
@@ -74,7 +80,7 @@ SAMPLE_RSS_DAILY_STAR = """<?xml version="1.0" encoding="UTF-8"?>
 </rss>
 """
 
-SAMPLE_RSS_DHAKA_TRIBUNE = """<?xml version="1.0" encoding="UTF-8"?>
+SAMPLE_RSS_DHAKA_TRIBUNE = "\ufeff" + """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
   <channel>
     <title>Dhaka Tribune</title>
@@ -105,14 +111,14 @@ SAMPLE_RSS_PROTHOM_ALO_BN = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def make_mock_fetcher(disallow_new_age: bool = True):
+def make_mock_fetcher(disallow_ajker: bool = True):
     responses = {
-        "https://www.thedailystar.net/frontpage/rss.xml": (200, SAMPLE_RSS_DAILY_STAR),
-        "https://www.dhakatribune.com/feed": (200, SAMPLE_RSS_DHAKA_TRIBUNE),
+        "https://www.thedailystar.net/top-news/rss.xml": (200, SAMPLE_RSS_DAILY_STAR),
+        "https://www.dhakatribune.com/feed/bangladesh": (200, SAMPLE_RSS_DHAKA_TRIBUNE),
         "https://www.prothomalo.com/feed": (200, SAMPLE_RSS_PROTHOM_ALO_BN),
-        "https://www.newagebd.net/robots.txt": (
+        "https://www.ajkerpatrika.com/robots.txt": (
             200,
-            "User-agent: *\nDisallow: /\n" if disallow_new_age else "User-agent: *\nAllow: /\n",
+            "User-agent: *\nDisallow: /\n" if disallow_ajker else "User-agent: *\nAllow: /\n",
         ),
     }
 
@@ -181,7 +187,7 @@ def test_manual_refresh_auth_and_event_clustering(fake_env):
     refresh_body = ok_resp.json()
     assert refresh_body["articles_fetched"] == 4
     assert refresh_body["articles_upserted"] == 4
-    assert any("new_age: blocked by robots.txt" in err for err in refresh_body["errors"])
+    assert any("ajker_patrika: blocked by robots.txt" in err for err in refresh_body["errors"])
 
     # Health reflects stored articles and latest refresh run
     health_resp = client.get("/api/health").json()

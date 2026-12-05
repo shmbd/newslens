@@ -201,10 +201,11 @@ def parse_feed_xml(
     fetched_at: str,
 ) -> list[CrawledArticle]:
     """Parse RSS 2.0 or Atom XML into normalized CrawledArticle records."""
-    if not xml_text.strip():
+    cleaned_xml = xml_text.lstrip("\ufeff").strip()
+    if not cleaned_xml:
         return []
     try:
-        root = ET.fromstring(xml_text.strip())
+        root = ET.fromstring(cleaned_xml)
     except ET.ParseError:
         return []
 
@@ -232,7 +233,7 @@ def parse_feed_xml(
 
         for child in entry:
             tag = _local_name(child.tag)
-            text = (child.text or "").strip()
+            text = "".join(child.itertext()).strip()
             if tag == "title" and not title:
                 title = strip_html(text, max_chars=260)
             elif tag == "link" and not link:
@@ -318,7 +319,7 @@ async def crawl_source(
     max_articles: int = 8,
     fetcher: Fetcher = default_http_fetch,
     robots: RobotsCache | None = None,
-    enrich_pages: bool = True,
+    enrich_pages: bool = False,
 ) -> tuple[list[CrawledArticle], str | None]:
     """Fetch a source feed and optionally enrich missing excerpts/images respecting robots.txt."""
     robots_cache = robots or RobotsCache(fetcher)

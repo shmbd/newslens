@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 from typing import Any
 
@@ -83,7 +84,7 @@ async def run_refresh_pipeline(
     env: Any,
     trigger_type: str = "cron",
     fetcher: Fetcher = default_http_fetch,
-    enrich_pages: bool = True,
+    enrich_pages: bool = False,
 ) -> dict[str, Any]:
     """Fetch feeds from all enabled Bangladeshi publishers and persist to D1."""
     db = _get_db(env)
@@ -92,17 +93,28 @@ async def run_refresh_pipeline(
     sources = get_sources(enabled_only=True)
     robots = RobotsCache(fetcher)
 
+    results = await asyncio.gather(
+        *(
+            crawl_source(
+                source=source,
+                max_articles=max_per_source,
+                fetcher=fetcher,
+                robots=robots,
+                enrich_pages=enrich_pages,
+            )
+            for source in sources
+        ),
+        return_exceptions=True,
+    )
+
     all_articles = []
     errors: list[str] = []
 
-    for source in sources:
-        articles, err = await crawl_source(
-            source=source,
-            max_articles=max_per_source,
-            fetcher=fetcher,
-            robots=robots,
-            enrich_pages=enrich_pages,
-        )
+    for source, outcome in zip(sources, results):
+        if isinstance(outcome, Exception):
+            errors.append(f"{source.id}: {outcome}")
+            continue
+        articles, err = outcome
         all_articles.extend(articles)
         if err:
             errors.append(err)
