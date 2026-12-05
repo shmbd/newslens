@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized newspaper page -->
+    <path
+        android:fillColor="#F8F7F4"
+        android:pathData="M28,30 C28,27.8 29.8,26 32,26 L68,26 C70.2,26 72,27.8 72,30 L72,72 C72,76.4 68.4,80 64,80 L34,80 C30.7,80 28,77.3 28,74 Z" />
+    <!-- Masthead accent bar -->
+    <path
+        android:fillColor="#B83B32"
+        android:pathData="M35,34 L65,34 L65,40 L35,40 Z" />
+    <!-- Headline lines -->
+    <path
+        android:fillColor="#1A2421"
+        android:pathData="M35,46 L55,46 L55,50 L35,50 Z" />
+    <path
+        android:fillColor="#5B6964"
+        android:pathData="M35,55 L50,55 L50,58.5 L35,58.5 Z" />
+    <path
+        android:fillColor="#5B6964"
+        android:pathData="M35,63 L48,63 L48,66.5 L35,66.5 Z" />
+    <!-- Lens ring overlapping bottom-right -->
+    <path
+        android:fillColor="#0E5A43"
+        android:pathData="M65,61 m-14,0 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0" />
+    <path
+        android:fillColor="#F8F7F4"
+        android:pathData="M65,61 m-9.5,0 a9.5,9.5 0 1,0 19,0 a9.5,9.5 0 1,0 -19,0" />
+    <path
+        android:fillColor="#B83B32"
+        android:pathData="M65,61 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
+    <path
+        android:fillColor="#F8F7F4"
+        android:pathData="M74,71 L82,79 L78,83 L70,75 Z" />
+</vector>

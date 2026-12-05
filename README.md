@@ -173,3 +173,27 @@ Apply migrations locally first if you want D1 data in local development:
 npm install
 npx wrangler d1 migrations apply newslens-bd-db --local
 ```
+
+## Android client (`android/`)
+
+This repository includes a Kotlin / Jetpack Compose Material 3 Android app in `android/` wired to `/api/events`, `/api/sources`, `/api/health`, and `POST /api/refresh`.
+
+### Download APK
+
+- **Latest GitHub Release (direct `.apk` download):** [Download NewsLens BD APK](https://github.com/shmbd/newslens/releases)
+- **GitHub Actions CI builds:** [Build Backend & Android APK workflow](https://github.com/shmbd/newslens/actions/workflows/build-apk.yml)
+
+After installing the APK on Android:
+- Open the **Backend** tab to paste your deployed `https://newslens-bd-api.<subdomain>.workers.dev` URL (no APK rebuild needed), or tap **Sample Preview** to explore the UI immediately.
+- Default `API_BASE_URL` is configured in `android/app/build.gradle.kts` (and `android:usesCleartextTraffic="false"` is set in `android/app/src/main/AndroidManifest.xml`).
+
+### Build locally
+
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug assembleRelease
+```
+
+The debug APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+
