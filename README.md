@@ -153,13 +153,17 @@ The current title clustering is intentionally lightweight. Bengali-English repor
 ## Useful endpoints
 
 - `GET /` — service information
-- `GET /api/health` — D1 health, article count, and configured source count
-- `GET /api/sources` — configured Bangladeshi publishers (55 verified defaults seeded into D1 `sources`)
+- `GET /api/health` — D1 health, article count, published AI story count, and configured source count
+- `GET /api/edition?limit=30` — curated **Bangla AI Newsroom** edition (National & Global stories synthesized by the AI Journalist and verified by the AI Editor; supports `scope=all|national|global`, `category=...`, `q=...`)
+- `GET /api/edition/{story_id}` — full AI-published Bangla news story with key points, editor verification notes, and original source citations
+- `POST /api/newsroom/run` — trigger a manual AI Newsroom curation cycle (Triage -> AI Journalist -> AI Editor; protected by `x-refresh-token` when `REFRESH_TOKEN` is set)
+- `GET /api/newsroom/logs` — recent AI Editor publication/hold decisions and importance scores
+- `GET /api/sources` — configured news publishers (60 verified defaults: 55 Bangladeshi + 5 Global feeds seeded into D1 `sources`)
 - `POST /api/sources` — add a new newspaper dynamically (auto-discovers RSS/Atom feed if `feed_url` is omitted; protected by `x-refresh-token` when `REFRESH_TOKEN` is set)
 - `PATCH /api/sources/{source_id}` — enable/disable or edit an existing source
 - `DELETE /api/sources/{source_id}` — remove a source
-- `GET /api/events?limit=30` — Android event feed
-- `POST /api/refresh` — manual refresh (supports optional `?source_id=<id>`; rotates across `MAX_SOURCES_PER_RUN` sources to stay within Cloudflare Free-tier subrequest limits)
+- `GET /api/events?limit=30` — raw clustered multi-source feed
+- `POST /api/refresh` — manual refresh (supports optional `?source_id=<id>` and `?run_newsroom=true`; rotates across `MAX_SOURCES_PER_RUN` sources to stay within Cloudflare Free-tier subrequest limits)
 
 ## Local development
 
@@ -179,7 +183,7 @@ npx wrangler d1 migrations apply newslens-bd-db --local
 
 ## Android client (`android/`)
 
-This repository includes a Kotlin / Jetpack Compose Material 3 Android app in `android/` wired to `/api/events`, `/api/sources`, `/api/health`, and `POST /api/refresh`.
+This repository includes a Kotlin / Jetpack Compose Material 3 Android app in `android/` (`v0.4.0`) featuring a Bangla AI Newsroom front page (`সংবাদ`), raw multi-source feed (`সব সূত্র`), 60-publisher directory with dynamic Add Source (`পত্রিকা`), and AI Newsroom desk/logs (`নিউজরুম`).
 
 ### Download APK
 
@@ -187,7 +191,7 @@ This repository includes a Kotlin / Jetpack Compose Material 3 Android app in `a
 - **GitHub Actions CI builds:** [Build Backend & Android APK workflow](https://github.com/shmbd/newslens/actions/workflows/build-apk.yml)
 
 After installing the APK on Android:
-- Open the **Backend** tab to paste your deployed `https://newslens-bd-api.<subdomain>.workers.dev` URL (no APK rebuild needed), or tap **Sample Preview** to explore the UI immediately.
+- The APK is preconfigured to `https://newslens-bd-api.myworknib.workers.dev` (customizable in the **নিউজরুম** tab without rebuilding).
 - Default `API_BASE_URL` is configured in `android/app/build.gradle.kts` (and `android:usesCleartextTraffic="false"` is set in `android/app/src/main/AndroidManifest.xml`).
 
 ### Build locally

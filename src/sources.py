@@ -552,6 +552,52 @@ DEFAULT_SOURCES: tuple[NewsSource, ...] = (
         homepage_url="https://dailykhowai.com",
         feed_url="https://dailykhowai.com/feed/",
     ),
+    # --- Global News Wires & Outlets ---
+    NewsSource(
+        id="bbc_world",
+        name="BBC World News",
+        native_name="বিবিসি ওয়ার্ল্ড",
+        language="en",
+        category="Global",
+        homepage_url="https://www.bbc.com/news/world",
+        feed_url="https://feeds.bbci.co.uk/news/world/rss.xml",
+    ),
+    NewsSource(
+        id="aljazeera",
+        name="Al Jazeera",
+        native_name="আল জাজিরা",
+        language="en",
+        category="Global",
+        homepage_url="https://www.aljazeera.com",
+        feed_url="https://www.aljazeera.com/xml/rss/all.xml",
+    ),
+    NewsSource(
+        id="guardian_world",
+        name="The Guardian World",
+        native_name="দ্য গার্ডিয়ান",
+        language="en",
+        category="Global",
+        homepage_url="https://www.theguardian.com/world",
+        feed_url="https://www.theguardian.com/world/rss",
+    ),
+    NewsSource(
+        id="france24_world",
+        name="France 24",
+        native_name="ফ্রান্স ২৪",
+        language="en",
+        category="Global",
+        homepage_url="https://www.france24.com/en/",
+        feed_url="https://www.france24.com/en/rss",
+    ),
+    NewsSource(
+        id="un_news",
+        name="UN News",
+        native_name="জাতিসংঘ সংবাদ",
+        language="en",
+        category="Global",
+        homepage_url="https://news.un.org",
+        feed_url="https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+    ),
 )
 
 

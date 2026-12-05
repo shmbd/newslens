@@ -8,9 +8,12 @@ import bd.newslens.app.data.local.AppPreferences
 import bd.newslens.app.data.local.SettingsRepository
 import bd.newslens.app.data.local.ThemeMode
 import bd.newslens.app.data.model.CreateSourcePayload
+import bd.newslens.app.data.model.EditorialLogItem
 import bd.newslens.app.data.model.HealthResponse
 import bd.newslens.app.data.model.NewsEvent
 import bd.newslens.app.data.model.NewsSource
+import bd.newslens.app.data.model.NewsroomRunResponse
+import bd.newslens.app.data.model.PublishedStory
 import bd.newslens.app.data.model.RefreshResponse
 import bd.newslens.app.data.model.UpdateSourcePayload
 import bd.newslens.app.data.network.ApiException
@@ -24,6 +27,19 @@ import kotlinx.coroutines.launch
 
 data class NewsLensUiState(
     val preferences: AppPreferences = AppPreferences(),
+    // AI Newsroom Published Bangla Edition (/api/edition)
+    val stories: List<PublishedStory> = emptyList(),
+    val isLoadingEdition: Boolean = false,
+    val editionError: String? = null,
+    val selectedScope: String = "all", // "all" | "national" | "global"
+    val selectedCategory: String = "সব",
+    val editionSearchQuery: String = "",
+    val showSavedStoriesOnly: Boolean = false,
+    val isRunningNewsroom: Boolean = false,
+    val lastNewsroomRun: NewsroomRunResponse? = null,
+    val newsroomMessage: String? = null,
+    val editorialLogs: List<EditorialLogItem> = emptyList(),
+    // Raw Wire Events (/api/events)
     val events: List<NewsEvent> = emptyList(),
     val totalArticles: Int = 0,
     val lastGeneratedAt: String = "",
@@ -35,11 +51,13 @@ data class NewsLensUiState(
     val selectedSourceName: String? = null,
     val searchQuery: String = "",
     val showBookmarksOnly: Boolean = false,
+    // Dynamic Sources (/api/sources)
     val sources: List<NewsSource> = emptyList(),
     val isLoadingSources: Boolean = false,
     val sourcesError: String? = null,
     val isMutatingSource: Boolean = false,
     val sourceStatusMessage: String? = null,
+    // Backend Health & Sync
     val health: HealthResponse? = null,
     val isCheckingHealth: Boolean = false,
     val healthError: String? = null,
@@ -47,6 +65,26 @@ data class NewsLensUiState(
     val lastManualRefresh: RefreshResponse? = null,
     val refreshMessage: String? = null,
 ) {
+    val displayedStories: List<PublishedStory>
+        get() {
+            val base = if (showSavedStoriesOnly) {
+                preferences.bookmarkedStories.values.sortedByDescending { it.publishedAt }
+            } else {
+                stories
+            }
+            val q = editionSearchQuery.trim()
+            return base.filter { story ->
+                val matchesScope = selectedScope == "all" || story.scope == selectedScope
+                val matchesCat = selectedCategory == "সব" || story.category == selectedCategory
+                val matchesQuery = q.isEmpty() ||
+                    story.headlineBn.contains(q, ignoreCase = true) ||
+                    story.leadBn.contains(q, ignoreCase = true) ||
+                    story.bodyBn.contains(q, ignoreCase = true) ||
+                    story.category.contains(q, ignoreCase = true)
+                matchesScope && matchesCat && matchesQuery
+            }
+        }
+
     val displayedEvents: List<NewsEvent>
         get() {
             val base = if (showBookmarksOnly) {
@@ -103,10 +141,137 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else {
+                refreshEdition()
                 refreshEvents()
                 loadSources()
             }
         }
+    }
+
+    fun refreshEdition() {
+        val state = _uiState.value
+        val baseUrl = state.preferences.effectiveBaseUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingEdition = true, editionError = null) }
+            try {
+                val response = apiClient.fetchEdition(
+                    baseUrl = baseUrl,
+                    limit = 40,
+                    scope = state.selectedScope,
+                    category = state.selectedCategory.takeIf { it != "সব" },
+                    query = state.editionSearchQuery.takeIf { it.isNotBlank() },
+                )
+                _uiState.update {
+                    it.copy(
+                        stories = response.stories,
+                        isLoadingEdition = false,
+                        editionError = null,
+                        isPlaceholderBackend = false,
+                    )
+                }
+            } catch (e: ApiException) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingEdition = false,
+                        editionError = e.message,
+                        isPlaceholderBackend = e.isPlaceholderUrl,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingEdition = false,
+                        editionError = e.message ?: "সংবাদ লোড করা যায়নি",
+                    )
+                }
+            }
+        }
+    }
+
+    fun triggerNewsroomRun(maxStories: Int = 4) {
+        val prefs = _uiState.value.preferences
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isRunningNewsroom = true,
+                    newsroomMessage = "AI Journalist ও AI Editor শীর্ষ সংবাদ বিশ্লেষণ করছেন…",
+                )
+            }
+            try {
+                val res = apiClient.runNewsroom(
+                    baseUrl = prefs.effectiveBaseUrl,
+                    refreshToken = prefs.refreshToken,
+                    maxStories = maxStories,
+                )
+                val msg = buildString {
+                    append("প্রকাশিত: ${res.published}")
+                    if (res.updated > 0) append(" · আপডেট: ${res.updated}")
+                    if (res.held > 0) append(" · স্থগিত: ${res.held}")
+                    append(" · কম গুরুত্ব বাদ: ${res.droppedLowPriority}")
+                }
+                _uiState.update {
+                    it.copy(
+                        isRunningNewsroom = false,
+                        lastNewsroomRun = res,
+                        newsroomMessage = msg,
+                    )
+                }
+                refreshEdition()
+                loadEditorialLogs()
+                checkBackendHealth()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isRunningNewsroom = false,
+                        newsroomMessage = "AI নিউজরুম ত্রুটি: ${e.message ?: "অজানা ত্রুটি"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadEditorialLogs() {
+        val baseUrl = _uiState.value.preferences.effectiveBaseUrl
+        viewModelScope.launch {
+            runCatching {
+                apiClient.fetchEditorialLogs(baseUrl = baseUrl, limit = 25)
+            }.onSuccess { resp ->
+                _uiState.update { it.copy(editorialLogs = resp.logs) }
+            }
+        }
+    }
+
+    fun setEditionScope(scope: String) {
+        _uiState.update { it.copy(selectedScope = scope, showSavedStoriesOnly = false) }
+        if (!_uiState.value.isPlaceholderBackend) {
+            refreshEdition()
+        }
+    }
+
+    fun setEditionCategory(category: String) {
+        _uiState.update { it.copy(selectedCategory = category, showSavedStoriesOnly = false) }
+        if (!_uiState.value.isPlaceholderBackend) {
+            refreshEdition()
+        }
+    }
+
+    fun setEditionSearchQuery(query: String) {
+        _uiState.update { it.copy(editionSearchQuery = query) }
+    }
+
+    fun toggleSavedStoriesOnly() {
+        _uiState.update { it.copy(showSavedStoriesOnly = !it.showSavedStoriesOnly) }
+    }
+
+    fun toggleStoryBookmark(story: PublishedStory) {
+        viewModelScope.launch {
+            settingsRepository.toggleStoryBookmark(story)
+        }
+    }
+
+    fun findStoryById(storyId: String): PublishedStory? {
+        return _uiState.value.stories.firstOrNull { it.id == storyId }
+            ?: _uiState.value.preferences.bookmarkedStories[storyId]
     }
 
     fun enableDemoPreview() {
@@ -126,6 +291,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
 
     fun disableDemoAndLoadLive() {
         _uiState.update { it.copy(isDemoMode = false) }
+        refreshEdition()
         refreshEvents()
         loadSources()
     }
@@ -240,7 +406,6 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                     ),
                 )
                 onSuccess()
-                // Immediately fetch initial articles from the newly added source
                 val refreshNote = runCatching {
                     val res = apiClient.triggerRefresh(
                         baseUrl = prefs.effectiveBaseUrl,
@@ -377,6 +542,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                         healthError = null,
                     )
                 }
+                loadEditorialLogs()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -403,6 +569,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                 val result = apiClient.triggerRefresh(
                     baseUrl = prefs.effectiveBaseUrl,
                     refreshToken = prefs.refreshToken,
+                    runNewsroom = false,
                 )
                 _uiState.update {
                     it.copy(
@@ -481,6 +648,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
             }
             if (!isNowPlaceholder) {
                 checkBackendHealth()
+                refreshEdition()
                 refreshEvents()
                 loadSources()
             }
