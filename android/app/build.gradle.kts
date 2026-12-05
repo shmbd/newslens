@@ -13,15 +13,13 @@ android {
         applicationId = "bd.newslens.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
-        // Matches ANDROID_CHANGE.txt — update YOUR-SUBDOMAIN after Cloudflare deploy,
-        // or override at runtime inside the app's Backend Settings tab.
         buildConfigField(
             "String",
             "API_BASE_URL",
-            "\"https://newslens-bd-api.YOUR-SUBDOMAIN.workers.dev\""
+            "\"https://newslens-bd-api.myworknib.workers.dev\""
         )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

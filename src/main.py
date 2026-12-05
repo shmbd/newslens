@@ -2,22 +2,66 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 try:
     from .clustering import cluster_articles_into_events
-    from .crawler import Fetcher, RobotsCache, crawl_source, default_http_fetch, utc_now_iso
-    from .sources import get_sources
-    from .storage import get_health_stats, list_recent_articles, record_refresh_run, upsert_articles
+    from .crawler import (
+        Fetcher,
+        RobotsCache,
+        crawl_source,
+        default_http_fetch,
+        discover_feed_url,
+        is_safe_public_url,
+        normalize_url,
+        utc_now_iso,
+    )
+    from .sources import NewsSource, slugify_source_id
+    from .storage import (
+        create_source_db,
+        delete_source_db,
+        get_health_stats,
+        get_source_db,
+        list_recent_articles,
+        list_sources_db,
+        list_sources_for_refresh,
+        mark_sources_checked,
+        record_refresh_run,
+        update_source_db,
+        upsert_articles,
+    )
 except ImportError:
     from clustering import cluster_articles_into_events
-    from crawler import Fetcher, RobotsCache, crawl_source, default_http_fetch, utc_now_iso
-    from sources import get_sources
-    from storage import get_health_stats, list_recent_articles, record_refresh_run, upsert_articles
+    from crawler import (
+        Fetcher,
+        RobotsCache,
+        crawl_source,
+        default_http_fetch,
+        discover_feed_url,
+        is_safe_public_url,
+        normalize_url,
+        utc_now_iso,
+    )
+    from sources import NewsSource, slugify_source_id
+    from storage import (
+        create_source_db,
+        delete_source_db,
+        get_health_stats,
+        get_source_db,
+        list_recent_articles,
+        list_sources_db,
+        list_sources_for_refresh,
+        mark_sources_checked,
+        record_refresh_run,
+        update_source_db,
+        upsert_articles,
+    )
 
 try:
     from workers import WorkerEntrypoint, asgi  # type: ignore
@@ -30,7 +74,7 @@ except ImportError:
         env: Any = None
 
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 app = FastAPI(
     title="NewsLens BD API",
@@ -41,9 +85,30 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+class CreateSourceRequest(BaseModel):
+    id: str | None = Field(default=None, max_length=48)
+    name: str = Field(..., min_length=2, max_length=100)
+    native_name: str = Field(default="", max_length=100)
+    language: str = Field(default="bn", pattern="^(en|bn)$")
+    category: str = Field(default="National", min_length=2, max_length=40)
+    homepage_url: str = Field(..., min_length=8, max_length=300)
+    feed_url: str | None = Field(default=None, max_length=400)
+    enabled: bool = True
+
+
+class UpdateSourceRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    native_name: str | None = Field(default=None, max_length=100)
+    language: str | None = Field(default=None, pattern="^(en|bn)$")
+    category: str | None = Field(default=None, min_length=2, max_length=40)
+    homepage_url: str | None = Field(default=None, min_length=8, max_length=300)
+    feed_url: str | None = Field(default=None, min_length=8, max_length=400)
+    enabled: bool | None = None
 
 
 def _get_env(request: Request) -> Any:
@@ -79,39 +144,71 @@ def _get_db(env: Any) -> Any:
     return getattr(env, "DB", None)
 
 
+def _verify_admin_token(env: Any, x_refresh_token: str | None) -> None:
+    expected_token = _get_env_str(env, "REFRESH_TOKEN", "").strip()
+    if expected_token:
+        provided = (x_refresh_token or "").strip()
+        if not provided or not hmac.compare_digest(provided, expected_token):
+            raise HTTPException(status_code=401, detail="Invalid or missing x-refresh-token")
+
+
 async def run_refresh_pipeline(
     env: Any,
     trigger_type: str = "cron",
     fetcher: Fetcher = default_http_fetch,
-    enrich_pages: bool = True,
+    enrich_pages: bool = False,
+    source_id: str | None = None,
+    max_sources_override: int | None = None,
 ) -> dict[str, Any]:
-    """Fetch feeds from all enabled Bangladeshi publishers and persist to D1."""
+    """Fetch feeds from a rotating batch of enabled Bangladeshi publishers and persist to D1."""
     db = _get_db(env)
     max_per_source = _get_env_int(env, "MAX_ARTICLES_PER_SOURCE", 8)
+    max_sources = max_sources_override or _get_env_int(env, "MAX_SOURCES_PER_RUN", 18)
     started_at = utc_now_iso()
-    sources = get_sources(enabled_only=True)
+
+    sources = await list_sources_for_refresh(db=db, max_sources=max_sources, source_id=source_id)
     robots = RobotsCache(fetcher)
+
+    results = await asyncio.gather(
+        *(
+            crawl_source(
+                source=source,
+                max_articles=max_per_source,
+                fetcher=fetcher,
+                robots=robots,
+                enrich_pages=enrich_pages,
+            )
+            for source in sources
+        ),
+        return_exceptions=True,
+    )
 
     all_articles = []
     errors: list[str] = []
+    checked_statuses: list[tuple[str, str, str]] = []
+    checked_at = utc_now_iso()
 
-    for source in sources:
-        articles, err = await crawl_source(
-            source=source,
-            max_articles=max_per_source,
-            fetcher=fetcher,
-            robots=robots,
-            enrich_pages=enrich_pages,
-        )
+    for source, outcome in zip(sources, results):
+        if isinstance(outcome, Exception):
+            err_msg = f"{source.id}: {outcome}"
+            errors.append(err_msg)
+            checked_statuses.append((source.id, checked_at, f"error: {outcome}"))
+            continue
+        articles, err = outcome
         all_articles.extend(articles)
         if err:
             errors.append(err)
+            checked_statuses.append((source.id, checked_at, err))
+        else:
+            checked_statuses.append((source.id, checked_at, f"ok: {len(articles)} articles"))
 
     upserted = 0
     status = "ok"
     try:
         if db is not None and all_articles:
             upserted = await upsert_articles(db, all_articles)
+        if db is not None and checked_statuses:
+            await mark_sources_checked(db, checked_statuses)
         if errors and all_articles:
             status = "partial"
         elif errors and not all_articles:
@@ -164,6 +261,9 @@ async def service_info(request: Request) -> dict[str, Any]:
             "GET /",
             "GET /api/health",
             "GET /api/sources",
+            "POST /api/sources",
+            "PATCH /api/sources/{source_id}",
+            "DELETE /api/sources/{source_id}",
             "GET /api/events?limit=30",
             "POST /api/refresh",
         ],
@@ -186,12 +286,129 @@ async def health(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/sources")
-async def sources_list() -> dict[str, Any]:
-    sources = [s.to_dict() for s in get_sources(enabled_only=True)]
+async def sources_list(
+    request: Request,
+    include_disabled: bool = Query(default=False),
+    category: str | None = Query(default=None),
+    language: str | None = Query(default=None),
+) -> dict[str, Any]:
+    env = _get_env(request)
+    db = _get_db(env)
+    sources = await list_sources_db(
+        db=db,
+        include_disabled=include_disabled,
+        category=category,
+        language=language,
+    )
     return {
         "count": len(sources),
-        "sources": sources,
+        "sources": [s.to_dict() for s in sources],
     }
+
+
+@app.post("/api/sources", status_code=201)
+async def create_source(
+    request: Request,
+    payload: CreateSourceRequest,
+    x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
+) -> dict[str, Any]:
+    env = _get_env(request)
+    _verify_admin_token(env, x_refresh_token)
+    db = _get_db(env)
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database binding DB is not configured")
+
+    homepage = normalize_url(payload.homepage_url)
+    if not homepage or not is_safe_public_url(homepage):
+        raise HTTPException(status_code=400, detail="homepage_url must be a valid public http(s) URL")
+
+    fetcher = getattr(app.state, "fetcher", default_http_fetch)
+    feed_url = (payload.feed_url or "").strip()
+
+    if feed_url:
+        feed_url = normalize_url(feed_url)
+        if not feed_url or not is_safe_public_url(feed_url):
+            raise HTTPException(status_code=400, detail="feed_url must be a valid public http(s) URL")
+    else:
+        discovered = await discover_feed_url(homepage, fetcher=fetcher)
+        if not discovered:
+            raise HTTPException(
+                status_code=422,
+                detail="Could not auto-discover a public RSS/Atom feed from homepage_url; please provide feed_url explicitly.",
+            )
+        feed_url = discovered
+
+    source_id = slugify_source_id(payload.id or payload.name, homepage)
+    if await get_source_db(db, source_id) is not None:
+        raise HTTPException(status_code=409, detail=f"Source '{source_id}' already exists")
+
+    new_source = NewsSource(
+        id=source_id,
+        name=payload.name.strip(),
+        native_name=payload.native_name.strip(),
+        language=payload.language,
+        category=payload.category.strip(),
+        homepage_url=homepage,
+        feed_url=feed_url,
+        enabled=payload.enabled,
+        is_custom=True,
+    )
+
+    try:
+        created = await create_source_db(db, new_source)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Could not save source (duplicate feed_url?): {exc}") from exc
+
+    return {"status": "created", "source": created.to_dict()}
+
+
+@app.patch("/api/sources/{source_id}")
+async def update_source(
+    source_id: str,
+    request: Request,
+    payload: UpdateSourceRequest,
+    x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
+) -> dict[str, Any]:
+    env = _get_env(request)
+    _verify_admin_token(env, x_refresh_token)
+    db = _get_db(env)
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database binding DB is not configured")
+
+    updates = payload.model_dump(exclude_none=True)
+    if "homepage_url" in updates:
+        clean = normalize_url(updates["homepage_url"])
+        if not clean or not is_safe_public_url(clean):
+            raise HTTPException(status_code=400, detail="homepage_url must be a valid public http(s) URL")
+        updates["homepage_url"] = clean
+    if "feed_url" in updates:
+        clean = normalize_url(updates["feed_url"])
+        if not clean or not is_safe_public_url(clean):
+            raise HTTPException(status_code=400, detail="feed_url must be a valid public http(s) URL")
+        updates["feed_url"] = clean
+
+    updated = await update_source_db(db, source_id, updates)
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"Source '{source_id}' not found")
+    return {"status": "updated", "source": updated.to_dict()}
+
+
+@app.delete("/api/sources/{source_id}")
+async def delete_source(
+    source_id: str,
+    request: Request,
+    x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
+) -> dict[str, Any]:
+    env = _get_env(request)
+    _verify_admin_token(env, x_refresh_token)
+    db = _get_db(env)
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database binding DB is not configured")
+
+    deleted = await delete_source_db(db, source_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Source '{source_id}' not found")
+    return {"status": "deleted", "id": source_id}
 
 
 @app.get("/api/events")
@@ -231,18 +448,20 @@ async def events_feed(
 @app.post("/api/refresh")
 async def manual_refresh(
     request: Request,
+    source_id: str | None = Query(default=None, description="Optional single source_id to refresh"),
+    max_sources: int | None = Query(default=None, ge=1, le=24),
     x_refresh_token: str | None = Header(default=None, alias="x-refresh-token"),
 ) -> dict[str, Any]:
     env = _get_env(request)
-    expected_token = _get_env_str(env, "REFRESH_TOKEN", "").strip()
-
-    if expected_token:
-        provided = (x_refresh_token or "").strip()
-        if not provided or not hmac.compare_digest(provided, expected_token):
-            raise HTTPException(status_code=401, detail="Invalid or missing x-refresh-token")
-
+    _verify_admin_token(env, x_refresh_token)
     fetcher = getattr(app.state, "fetcher", default_http_fetch)
-    return await run_refresh_pipeline(env=env, trigger_type="manual", fetcher=fetcher)
+    return await run_refresh_pipeline(
+        env=env,
+        trigger_type="manual",
+        fetcher=fetcher,
+        source_id=source_id,
+        max_sources_override=max_sources,
+    )
 
 
 class Default(WorkerEntrypoint):

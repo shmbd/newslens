@@ -55,6 +55,41 @@ data class NewsSource(
     @SerialName("homepage_url") val homepageUrl: String = "",
     @SerialName("feed_url") val feedUrl: String = "",
     val enabled: Boolean = true,
+    @SerialName("is_custom") val isCustom: Boolean = false,
+    @SerialName("last_checked_at") val lastCheckedAt: String? = null,
+    @SerialName("last_status") val lastStatus: String? = null,
+)
+
+@Serializable
+data class CreateSourcePayload(
+    val name: String,
+    @SerialName("native_name") val nativeName: String = "",
+    val language: String = "bn",
+    val category: String = "National",
+    @SerialName("homepage_url") val homepageUrl: String,
+    @SerialName("feed_url") val feedUrl: String? = null,
+    val enabled: Boolean = true,
+)
+
+@Serializable
+data class UpdateSourcePayload(
+    val enabled: Boolean? = null,
+    val name: String? = null,
+    @SerialName("native_name") val nativeName: String? = null,
+    val category: String? = null,
+    val language: String? = null,
+)
+
+@Serializable
+data class SourceMutationResponse(
+    val status: String = "ok",
+    val source: NewsSource,
+)
+
+@Serializable
+data class DeleteSourceResponse(
+    val status: String = "deleted",
+    val id: String = "",
 )
 
 @Serializable
@@ -64,6 +99,7 @@ data class HealthResponse(
     val database: String = "unknown",
     @SerialName("article_count") val articleCount: Int = 0,
     @SerialName("active_sources") val activeSources: Int = 0,
+    @SerialName("configured_sources") val configuredSources: Int = 0,
     @SerialName("last_refresh") val lastRefresh: RefreshRunInfo? = null,
 )
 

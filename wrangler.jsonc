@@ -7,7 +7,8 @@
   "vars": {
     "USE_AI_SUMMARIES": "false",
     "AI_MODEL": "@cf/meta/llama-3.1-8b-instruct",
-    "MAX_ARTICLES_PER_SOURCE": "8"
+    "MAX_ARTICLES_PER_SOURCE": "8",
+    "MAX_SOURCES_PER_RUN": "18"
   },
   "d1_databases": [
     {

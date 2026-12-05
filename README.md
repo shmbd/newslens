@@ -153,10 +153,13 @@ The current title clustering is intentionally lightweight. Bengali-English repor
 ## Useful endpoints
 
 - `GET /` — service information
-- `GET /api/health` — D1 health/article count
-- `GET /api/sources` — configured publishers
+- `GET /api/health` — D1 health, article count, and configured source count
+- `GET /api/sources` — configured Bangladeshi publishers (55 verified defaults seeded into D1 `sources`)
+- `POST /api/sources` — add a new newspaper dynamically (auto-discovers RSS/Atom feed if `feed_url` is omitted; protected by `x-refresh-token` when `REFRESH_TOKEN` is set)
+- `PATCH /api/sources/{source_id}` — enable/disable or edit an existing source
+- `DELETE /api/sources/{source_id}` — remove a source
 - `GET /api/events?limit=30` — Android event feed
-- `POST /api/refresh` — manual refresh (protected when `REFRESH_TOKEN` exists)
+- `POST /api/refresh` — manual refresh (supports optional `?source_id=<id>`; rotates across `MAX_SOURCES_PER_RUN` sources to stay within Cloudflare Free-tier subrequest limits)
 
 ## Local development
 

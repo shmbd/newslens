@@ -7,10 +7,12 @@ import bd.newslens.app.data.SamplePreviewData
 import bd.newslens.app.data.local.AppPreferences
 import bd.newslens.app.data.local.SettingsRepository
 import bd.newslens.app.data.local.ThemeMode
+import bd.newslens.app.data.model.CreateSourcePayload
 import bd.newslens.app.data.model.HealthResponse
 import bd.newslens.app.data.model.NewsEvent
 import bd.newslens.app.data.model.NewsSource
 import bd.newslens.app.data.model.RefreshResponse
+import bd.newslens.app.data.model.UpdateSourcePayload
 import bd.newslens.app.data.network.ApiException
 import bd.newslens.app.data.network.NewsLensApiClient
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,8 @@ data class NewsLensUiState(
     val sources: List<NewsSource> = emptyList(),
     val isLoadingSources: Boolean = false,
     val sourcesError: String? = null,
+    val isMutatingSource: Boolean = false,
+    val sourceStatusMessage: String? = null,
     val health: HealthResponse? = null,
     val isCheckingHealth: Boolean = false,
     val healthError: String? = null,
@@ -182,7 +186,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingSources = true, sourcesError = null) }
             try {
-                val response = apiClient.fetchSources(baseUrl)
+                val response = apiClient.fetchSources(baseUrl, includeDisabled = true)
                 _uiState.update {
                     it.copy(
                         sources = response.sources,
@@ -207,6 +211,157 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+    }
+
+    fun addSource(
+        name: String,
+        nativeName: String,
+        language: String,
+        category: String,
+        homepageUrl: String,
+        feedUrl: String,
+        onSuccess: () -> Unit,
+    ) {
+        val prefs = _uiState.value.preferences
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutatingSource = true, sourceStatusMessage = null) }
+            try {
+                val created = apiClient.createSource(
+                    baseUrl = prefs.effectiveBaseUrl,
+                    refreshToken = prefs.refreshToken,
+                    payload = CreateSourcePayload(
+                        name = name.trim(),
+                        nativeName = nativeName.trim(),
+                        language = language,
+                        category = category.trim().ifBlank { "National" },
+                        homepageUrl = homepageUrl.trim(),
+                        feedUrl = feedUrl.trim().ifBlank { null },
+                        enabled = true,
+                    ),
+                )
+                onSuccess()
+                // Immediately fetch initial articles from the newly added source
+                val refreshNote = runCatching {
+                    val res = apiClient.triggerRefresh(
+                        baseUrl = prefs.effectiveBaseUrl,
+                        refreshToken = prefs.refreshToken,
+                        sourceId = created.source.id,
+                    )
+                    " · fetched ${res.articlesUpserted} articles"
+                }.getOrDefault("")
+
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Added ${created.source.name}$refreshNote",
+                    )
+                }
+                loadSources()
+                refreshEvents()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Could not add source: ${e.message ?: "unknown error"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleSourceEnabled(source: NewsSource, enabled: Boolean) {
+        val prefs = _uiState.value.preferences
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutatingSource = true, sourceStatusMessage = null) }
+            try {
+                apiClient.updateSource(
+                    baseUrl = prefs.effectiveBaseUrl,
+                    refreshToken = prefs.refreshToken,
+                    sourceId = source.id,
+                    payload = UpdateSourcePayload(enabled = enabled),
+                )
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "${source.name} ${if (enabled) "enabled" else "paused"}",
+                    )
+                }
+                loadSources()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Update failed: ${e.message ?: "unknown error"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteSource(source: NewsSource) {
+        val prefs = _uiState.value.preferences
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutatingSource = true, sourceStatusMessage = null) }
+            try {
+                apiClient.deleteSource(
+                    baseUrl = prefs.effectiveBaseUrl,
+                    refreshToken = prefs.refreshToken,
+                    sourceId = source.id,
+                )
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Removed ${source.name}",
+                    )
+                }
+                loadSources()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Delete failed: ${e.message ?: "unknown error"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshSingleSource(source: NewsSource) {
+        val prefs = _uiState.value.preferences
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutatingSource = true, sourceStatusMessage = "Refreshing ${source.name}…") }
+            try {
+                val res = apiClient.triggerRefresh(
+                    baseUrl = prefs.effectiveBaseUrl,
+                    refreshToken = prefs.refreshToken,
+                    sourceId = source.id,
+                )
+                val msg = if (res.errors.isNotEmpty()) {
+                    "${source.name}: ${res.errors.first()}"
+                } else {
+                    "${source.name}: fetched ${res.articlesUpserted} articles"
+                }
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = msg,
+                    )
+                }
+                loadSources()
+                refreshEvents()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isMutatingSource = false,
+                        sourceStatusMessage = "Refresh failed: ${e.message ?: "unknown error"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSourceStatusMessage() {
+        _uiState.update { it.copy(sourceStatusMessage = null) }
     }
 
     fun checkBackendHealth() {
@@ -258,6 +413,7 @@ class NewsLensViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 checkBackendHealth()
+                loadSources()
                 refreshEvents()
             } catch (e: Exception) {
                 _uiState.update {

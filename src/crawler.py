@@ -201,10 +201,11 @@ def parse_feed_xml(
     fetched_at: str,
 ) -> list[CrawledArticle]:
     """Parse RSS 2.0 or Atom XML into normalized CrawledArticle records."""
-    if not xml_text.strip():
+    cleaned_xml = xml_text.lstrip("\ufeff").strip()
+    if not cleaned_xml:
         return []
     try:
-        root = ET.fromstring(xml_text.strip())
+        root = ET.fromstring(cleaned_xml)
     except ET.ParseError:
         return []
 
@@ -232,7 +233,7 @@ def parse_feed_xml(
 
         for child in entry:
             tag = _local_name(child.tag)
-            text = (child.text or "").strip()
+            text = "".join(child.itertext()).strip()
             if tag == "title" and not title:
                 title = strip_html(text, max_chars=260)
             elif tag == "link" and not link:
@@ -318,7 +319,7 @@ async def crawl_source(
     max_articles: int = 8,
     fetcher: Fetcher = default_http_fetch,
     robots: RobotsCache | None = None,
-    enrich_pages: bool = True,
+    enrich_pages: bool = False,
 ) -> tuple[list[CrawledArticle], str | None]:
     """Fetch a source feed and optionally enrich missing excerpts/images respecting robots.txt."""
     robots_cache = robots or RobotsCache(fetcher)
@@ -359,3 +360,75 @@ async def crawl_source(
             continue
 
     return articles, None
+
+
+def is_safe_public_url(url: str) -> bool:
+    """Validate that a user-supplied URL uses http(s) and does not point to localhost or private IPs."""
+    parsed = urllib.parse.urlsplit((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().strip(".")
+    if host in ("localhost", "0.0.0.0", "::1") or host.endswith((".local", ".internal", ".localhost")):
+        return False
+    if re.match(r"^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)", host):
+        return False
+    return "." in host
+
+
+async def discover_feed_url(
+    homepage_url: str,
+    fetcher: Fetcher = default_http_fetch,
+    robots: RobotsCache | None = None,
+) -> str | None:
+    """Auto-discover a working public RSS/Atom feed URL from a newspaper's homepage."""
+    if not is_safe_public_url(homepage_url):
+        return None
+    robots_cache = robots or RobotsCache(fetcher)
+    base = homepage_url.strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+
+    candidates: list[str] = []
+
+    if await robots_cache.is_allowed(base):
+        try:
+            status, html = await fetcher(base, REQUEST_HEADERS)
+            if 200 <= status < 300 and html:
+                soup = BeautifulSoup(html[:80000], "html.parser")
+                for link in soup.find_all("link", href=True):
+                    link_type = str(link.get("type") or "").lower()
+                    if "rss" in link_type or "atom" in link_type:
+                        resolved = urllib.parse.urljoin(base + "/", str(link["href"]).strip())
+                        if is_safe_public_url(resolved) and resolved not in candidates:
+                            candidates.append(resolved)
+        except Exception:
+            pass
+
+    for suffix in ("/feed", "/feed/", "/rss.xml", "/rss/rss.xml", "/feed/rss.xml"):
+        candidate = origin + suffix
+        if candidate not in candidates:
+            candidates.append(candidate)
+
+    probe_source = NewsSource(
+        id="probe",
+        name="Probe",
+        native_name="",
+        language="bn",
+        category="National",
+        homepage_url=origin,
+        feed_url=origin,
+    )
+    now_iso = utc_now_iso()
+
+    for url in candidates[:6]:
+        if not await robots_cache.is_allowed(url):
+            continue
+        try:
+            status, body = await fetcher(url, REQUEST_HEADERS)
+            if 200 <= status < 300 and parse_feed_xml(body, probe_source, max_items=1, fetched_at=now_iso):
+                return url
+        except Exception:
+            continue
+
+    return None
+

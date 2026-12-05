@@ -135,6 +135,29 @@ fun NewsLensApp(
                                     restoreState = true
                                 }
                             },
+                            onAddSource = { name, nativeName, language, category, homepageUrl, feedUrl, onSuccess ->
+                                viewModel.addSource(
+                                    name = name,
+                                    nativeName = nativeName,
+                                    language = language,
+                                    category = category,
+                                    homepageUrl = homepageUrl,
+                                    feedUrl = feedUrl,
+                                    onSuccess = onSuccess,
+                                )
+                            },
+                            onToggleSourceEnabled = { source, enabled ->
+                                viewModel.toggleSourceEnabled(source, enabled)
+                            },
+                            onDeleteSource = { source ->
+                                viewModel.deleteSource(source)
+                            },
+                            onRefreshSingleSource = { source ->
+                                viewModel.refreshSingleSource(source)
+                            },
+                            onDismissStatusMessage = {
+                                viewModel.clearSourceStatusMessage()
+                            },
                         )
                     }
 
